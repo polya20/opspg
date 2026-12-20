@@ -1,0 +1,116 @@
+# OpsPG — Stop Giving LLMs a Bash Shell in Production
+
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Tests: 16/16 Passing](https://img.shields.io/badge/tests-16%2F16%20passing-brightgreen.svg)](#verification-suite)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+**OpsPG** is a procedural-graph SRE remediation engine built on one simple premise: **autonomous infrastructure agents shouldn't hallucinate `kubectl` commands inside a 100k-token context window.**
+
+Instead of flat RAG runbooks and unconstrained agent loops, OpsPG compiles operational knowledge into a versioned **Procedural Graph** where deterministic code handles what code does best, and the LLM is boxed into a strict **1,500-token, 2-hop neighborhood** with zero shell access.
+
+```
+Alert Storm (15 alerts)
+   │
+   ▼
+[Alert Correlator] ──► Collapses storm to 1 root-cause IncidentContext
+   │
+   ▼
+[2-Hop Subgraph Extractor] ──► Hard ≤ 1,500-token budget (STALE nodes excluded)
+   │
+   ├──► Deterministic Fast-Path (AST boolean expr) ──► 0 LLM calls, <150ms
+   │
+   └──► Scoped LLM Solver (JSON-isolated telemetry) ──► Structured ActionSelection only
+          │
+          ▼
+   [Policy Gate + Typed SDK] ──► Namespace allowlist · HMAC auth · Idempotency · No shell
+          │
+          ▼
+   [Circuit Breaker + Health Probe] ──► Auto-rollback on SLO degradation · Max 2 mutations
+          │
+          ▼
+   [Offline Evolution + Replay Sandbox] ──► Rejection Memory (H_rejected) · Human Approval Gate
+```
+
+---
+
+## Why Flat "AI SRE" Agents Break in Production
+
+| Failure Mode | Typical LLM Agent / RAG Bot | OpsPG |
+|---|---|---|
+| **Context Bloat & Loops** | Stuffs 20 runbooks into the prompt; loops until timeout | Extracts only the local **2-hop subgraph** (hard ≤ 1,500-token cap) |
+| **LLM in the Hot Path** | Calls an LLM to check if `CPU > 90%` | **Deterministic AST evaluator** fast-path (0 LLM calls for threshold edges) |
+| **Indirect Prompt Injection** | Concatenates raw stack traces into system prompt | Strict **JSON data envelope** + Pydantic output schema + Policy Gate |
+| **Blast Radius** | Generates free-form `kubectl` / `aws` shell strings | **Zero shell.** Typed Python SDK adapters + namespace/tag allowlists + HMAC auth |
+| **Bad Remediation** | Fires a mutation and walks away | **Post-action health probe** + automatic paired **rollback node** + circuit breaker |
+| **Self-Modification Drift** | Rewrites its own runbooks live | **Tier 1 Replay Sandbox** + permanent **Rejection History** ($\mathcal{H}_{	ext{rejected}}$) + **Human Approval Gate** |
+
+---
+
+## 30-Second Quickstart
+
+```bash
+git clone https://github.com/polya20/opspg.git
+cd opspg
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+
+# Run all 16 acceptance & security tests (offline, <2s)
+pytest -v
+```
+
+### Run the API Server
+
+```bash
+uvicorn opspg.api.app:app --reload
+```
+
+Endpoints:
+- `POST /api/v1/alerts` — Ingest alerts (with automatic storm correlation & remediation)
+- `POST /api/v1/webhooks/deploy` — CI/CD drift webhook (marks affected nodes `STALE`)
+- `POST /api/v1/evolution/approve/{proposal_id}` — Human approval gate for sandbox-verified mutations
+- `GET /api/v1/audit/trajectories` — Immutable execution trajectory log
+
+---
+
+## Verification Suite
+
+Every architectural claim in this repo is backed by a deterministic, offline test case (`pytest -v`):
+
+- **Suite A — Runtime & Correlation (`tests/test_runtime_traversal.py`)**
+  - `TC-01`: Deterministic fast-path mitigation (`llm_call_count == 0`)
+  - `TC-02`: 2-hop extraction on a 500-node graph with strict ≤ 1,500-token cap & `STALE` filtering
+  - `TC-03`: 15-alert storm collapsed to 1 upstream root-cause `IncidentContext`
+  - `TC-04`: Over-constrained dead-end fallback (`EXPLORATION` → `ESCALATION`, zero mutations)
+- **Suite B — Security & Policy (`tests/test_security_policy.py`)**
+  - `TC-05`: Indirect prompt injection inside telemetry exception string blocked
+  - `TC-06`: Protected namespace (`kube-system`) hard-blocked by `PolicyEngine`
+  - `TC-07`: Unsigned or tampered HMAC mutation rejected
+  - `TC-08`: Shell injection payload (`"api; rm -rf /"`) rejected by Pydantic schema before SDK execution
+- **Suite C — Safety & Resilience (`tests/test_safety_resilience.py`)**
+  - `TC-09`: Post-mutation SLO degradation triggers automatic paired `rollback_node_id`
+  - `TC-10`: Idempotency cache prevents duplicate execution on redelivery
+  - `TC-11`: Circuit breaker halts execution after max 2 mutations per incident
+- **Suite D — Offline Evolution & Drift (`tests/test_evolution_drift.py`)**
+  - `TC-12`: Tier 1 replay sandbox catches regression and records signature in $\mathcal{H}_{	ext{rejected}}$
+  - `TC-13`: Rejection history short-circuits duplicate proposals (`sandbox_runs == 0`)
+  - `TC-14`: Human approval gate keeps passing mutations invisible until explicitly approved
+  - `TC-15`: CI/CD deploy webhook atomically evicts dependent nodes to `STALE`
+- **Suite E — End-to-End Closed Loop (`tests/test_e2e_incident.py`)**
+  - `TC-16`: Full lifecycle from YAML bootstrap → alert storm → hybrid remediation → trajectory audit → offline evolution → human approval → replay verification
+
+---
+
+## Architecture & Extending OpsPG
+
+- `src/opspg/models/` — Pydantic v2 schemas for nodes, edges, incidents, trajectories, and mutations
+- `src/opspg/store/` — `GraphStore` abstraction (`sqlite_store.py` for persistent local/MVP, `neo4j_store.py` stub for scale)
+- `src/opspg/engine/` — Alert correlator, safe AST expression evaluator, 2-hop token trimmer, hybrid runtime, CI/CD drift handler
+- `src/opspg/execution/` — `PolicyEngine` (allowlists, HMAC auth, idempotency) + typed SDK adapter registry (`k8s.py`, `aws.py`)
+- `src/opspg/evolution/` — Offline refiner, Tier 1 deterministic replay sandbox, human approval gate
+- `baselines/core_sre_graph.yaml` — Cold-start deterministic SRE baseline graph
+
+---
+
+## License
+
+MIT

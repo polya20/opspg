@@ -1,0 +1,78 @@
+nodes:
+  - id: proc_detect_db_spike
+    name: Detect DB Traffic Spike
+    action_type: DIAGNOSTIC
+    status: ACTIVE
+    sdk_handler: aws.check_rds_cpu
+    input_schema_ref: CheckRdsCpuInput
+    blast_radius: READ_ONLY
+    requires_signed_auth: false
+    service_dependencies: [orders-db]
+    idempotency_key_fields: [db_instance_id]
+
+  - id: proc_throttle_ingress
+    name: Throttle Ingress Gateway
+    action_type: MUTATION
+    status: ACTIVE
+    sdk_handler: k8s.patch_rate_limit
+    input_schema_ref: PatchRateLimitInput
+    blast_radius: LOW
+    rollback_node_id: proc_unthrottle_ingress
+    requires_signed_auth: true
+    service_dependencies: [api-gateway, orders-db]
+    idempotency_key_fields: [namespace, deployment, rps_limit]
+
+  - id: proc_unthrottle_ingress
+    name: Rollback Ingress Rate Limit
+    action_type: ROLLBACK
+    status: ACTIVE
+    sdk_handler: k8s.rollback_rate_limit
+    input_schema_ref: RollbackRateLimitInput
+    blast_radius: LOW
+    requires_signed_auth: true
+    service_dependencies: [api-gateway]
+    idempotency_key_fields: [namespace, deployment]
+
+  - id: proc_restart_db
+    name: Hard Restart Core Database Cluster
+    action_type: MUTATION
+    status: ACTIVE
+    sdk_handler: aws.ec2_reboot
+    input_schema_ref: Ec2RebootInput
+    blast_radius: HIGH
+    rollback_node_id: proc_unthrottle_ingress
+    requires_signed_auth: true
+    service_dependencies: [orders-db]
+    idempotency_key_fields: [instance_id]
+
+  - id: proc_check_redis_pool
+    name: Check Legacy Redis Connection Pool
+    action_type: DIAGNOSTIC
+    status: ACTIVE
+    sdk_handler: k8s.get_pods
+    input_schema_ref: GetPodsInput
+    blast_radius: READ_ONLY
+    requires_signed_auth: false
+    service_dependencies: [legacy-redis-pool]
+    idempotency_key_fields: [namespace]
+
+edges:
+  - source_node_id: proc_detect_db_spike
+    target_node_id: proc_throttle_ingress
+    relationship: safe_mitigation_sequence
+    priority: 10
+    attributes:
+      condition_expr: "telemetry.db_cpu > 90 and telemetry.ingress_rps > 5000"
+      semantic_condition: null
+      guidance: "Apply rate-limiter to api-gateway in production namespace to shed load."
+      pitfalls: "Do not target kube-system."
+
+  - source_node_id: proc_detect_db_spike
+    target_node_id: proc_restart_db
+    relationship: dangerous_fallback_sequence
+    priority: 1
+    attributes:
+      condition_expr: "telemetry.db_cpu > 99 and telemetry.tcp_ping_ok == False"
+      semantic_condition: "Database is completely unresponsive to TCP probes after ingress throttling."
+      guidance: "Reboot DB instance only as a last resort."
+      pitfalls: "CRITICAL: Rebooting without throttling ingress first triggers a thundering herd crash."
