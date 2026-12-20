@@ -22,6 +22,9 @@ ALLOWED_RESOURCE_KINDS = Literal[
     "NetworkPolicy",
     "PersistentVolumeClaim",
     "Endpoints",
+    "ResourceQuota",
+    "LimitRange",
+    "Secret",
     "Role",
     "RoleBinding",
     "ClusterRole",
@@ -147,6 +150,15 @@ class PatchDeploymentInput(BaseModel):
     env_remove: List[str] = Field(default_factory=list)
     command: Optional[List[str]] = Field(default=None)
     args: Optional[List[str]] = Field(default=None)
+    container_ports: Optional[List[int]] = Field(default=None)
+    node_selector: Optional[Dict[str, str]] = Field(
+        default=None,
+        description="Set pod nodeSelector; pass empty dict {} to clear an unschedulable nodeSelector",
+    )
+    remove_init_container: Optional[str] = Field(
+        default=None,
+        description="Name of a blocking initContainer to remove from spec.template.spec.initContainers",
+    )
     limits: Optional[ResourceLimitsSpec] = Field(default=None)
     requests: Optional[ResourceLimitsSpec] = Field(default=None)
     security_context: Optional[SecurityContextSpec] = Field(default=None)
@@ -156,7 +168,7 @@ class PatchDeploymentInput(BaseModel):
     def check_idents(cls, v: str) -> str:
         return _validate_k8s_name(v)
 
-    @field_validator("container")
+    @field_validator("container", "remove_init_container")
     @classmethod
     def check_container(cls, v: Optional[str]) -> Optional[str]:
         if v is not None:
@@ -352,6 +364,18 @@ class ClearFinalizersInput(BaseModel):
         return _validate_k8s_name(v)
 
 
+class PatchResourceQuotaInput(BaseModel):
+    namespace: str = Field(default="default")
+    name: str
+    hard_limits: Optional[Dict[str, str]] = Field(default=None)
+    delete_quota: bool = Field(default=False)
+
+    @field_validator("namespace", "name")
+    @classmethod
+    def check_idents(cls, v: str) -> str:
+        return _validate_k8s_name(v)
+
+
 class PatchWebhookInput(BaseModel):
     kind: Literal["ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"]
     name: str
@@ -431,6 +455,10 @@ class K8sClusterBackend(Protocol):
         self, namespace: str, kind: str, name: str, patch_body: Dict[str, Any], dry_run: bool = False
     ) -> Dict[str, Any]: ...
 
+    def replace_resource(
+        self, namespace: str, kind: str, name: str, full_body: Dict[str, Any], dry_run: bool = False
+    ) -> Dict[str, Any]: ...
+
     def delete_resource(self, namespace: str, kind: str, name: str) -> Dict[str, Any]: ...
 
     def delete_pod(self, namespace: str, pod_name: str) -> Dict[str, Any]: ...
@@ -501,6 +529,24 @@ class InMemoryClusterBackend:
         self._deep_merge(self.resources[key], patch_body)
         self.patch_history.append(
             {"namespace": namespace, "kind": kind, "name": name, "patch": copy.deepcopy(patch_body)}
+        )
+        return copy.deepcopy(self.resources[key])
+
+    def replace_resource(
+        self, namespace: str, kind: str, name: str, full_body: Dict[str, Any], dry_run: bool = False
+    ) -> Dict[str, Any]:
+        if dry_run and name in self.fail_dry_run_for:
+            raise ValueError(f"Server-side dry-run rejected replace for {kind} '{namespace}/{name}'")
+        key = (namespace, kind, name)
+        if key not in self.resources and kind in _CLUSTER_SCOPED_KINDS:
+            key = ("_cluster", kind, name)
+        if key not in self.resources:
+            raise KeyError(f"{kind} '{namespace}/{name}' not found")
+        if dry_run:
+            return {"dry_run": "ok", "kind": kind, "name": name}
+        self.resources[key] = copy.deepcopy(full_body)
+        self.patch_history.append(
+            {"namespace": namespace, "kind": kind, "name": name, "replace": copy.deepcopy(full_body)}
         )
         return copy.deepcopy(self.resources[key])
 
@@ -665,6 +711,23 @@ class KubernetesClientBackend:
             )
             return base
 
+        if kind == "Secret":
+            data = getattr(item, "data", None) or {}
+            base.update(
+                {
+                    "type": getattr(item, "type", None),
+                    "keys": sorted(list(data.keys()))[:25],
+                    "creationTimestamp": str(getattr(meta, "creation_timestamp", "") or ""),
+                    "resourceVersion": getattr(meta, "resource_version", None),
+                }
+            )
+            return base
+
+        if kind in {"ResourceQuota", "LimitRange"}:
+            base["spec"] = self._to_dict(getattr(item, "spec", {}) or {})
+            base["status"] = self._to_dict(getattr(item, "status", {}) or {})
+            return base
+
         if kind == "NetworkPolicy":
             base["spec"] = self._to_dict(getattr(item, "spec", {}) or {})
             return base
@@ -751,6 +814,12 @@ class KubernetesClientBackend:
             items = self.core_v1.list_namespaced_persistent_volume_claim(namespace, **kw).items
         elif kind == "Endpoints":
             items = self.core_v1.list_namespaced_endpoints(namespace, **kw).items
+        elif kind == "ResourceQuota":
+            items = self.core_v1.list_namespaced_resource_quota(namespace, **kw).items
+        elif kind == "LimitRange":
+            items = self.core_v1.list_namespaced_limit_range(namespace, **kw).items
+        elif kind == "Secret":
+            items = self.core_v1.list_namespaced_secret(namespace, **kw).items
         elif kind == "Role":
             items = self.rbac_v1.list_namespaced_role(namespace, **kw).items
         elif kind == "RoleBinding":
@@ -802,6 +871,16 @@ class KubernetesClientBackend:
             obj = self.core_v1.read_namespaced_persistent_volume_claim(name, namespace)
         elif kind == "Endpoints":
             obj = self.core_v1.read_namespaced_endpoints(name, namespace)
+        elif kind == "ResourceQuota":
+            obj = self.core_v1.read_namespaced_resource_quota(name, namespace)
+        elif kind == "LimitRange":
+            obj = self.core_v1.read_namespaced_limit_range(name, namespace)
+        elif kind == "Secret":
+            obj = self.core_v1.read_namespaced_secret(name, namespace)
+            d = _clean_manifest(self._to_dict(obj))
+            if isinstance(d.get("data"), dict):
+                d["data"] = {k: "<REDACTED>" for k in d["data"].keys()}
+            return d
         elif kind == "Role":
             obj = self.rbac_v1.read_namespaced_role(name, namespace)
         elif kind == "RoleBinding":
@@ -868,6 +947,8 @@ class KubernetesClientBackend:
             obj = self.net_v1.patch_namespaced_ingress(name, namespace, patch_body, **kw)
         elif kind == "PersistentVolumeClaim":
             obj = self.core_v1.patch_namespaced_persistent_volume_claim(name, namespace, patch_body, **kw)
+        elif kind == "ResourceQuota":
+            obj = self.core_v1.patch_namespaced_resource_quota(name, namespace, patch_body, **kw)
         elif kind == "Pod":
             obj = self.core_v1.patch_namespaced_pod(name, namespace, patch_body, **kw)
         elif kind == "Job":
@@ -886,11 +967,27 @@ class KubernetesClientBackend:
             raise ValueError(f"Unsupported patch kind: {kind}")
         return _clean_manifest(self._to_dict(obj))
 
+    def replace_resource(
+        self, namespace: str, kind: str, name: str, full_body: Dict[str, Any], dry_run: bool = False
+    ) -> Dict[str, Any]:
+        kw = {"dry_run": "All"} if dry_run else {}
+        if kind == "Deployment":
+            obj = self.apps_v1.replace_namespaced_deployment(name, namespace, full_body, **kw)
+        elif kind == "CronJob":
+            obj = self.batch_v1.replace_namespaced_cron_job(name, namespace, full_body, **kw)
+        elif kind == "ResourceQuota":
+            obj = self.core_v1.replace_namespaced_resource_quota(name, namespace, full_body, **kw)
+        else:
+            return self.patch_resource(namespace, kind, name, full_body, dry_run=dry_run)
+        return _clean_manifest(self._to_dict(obj))
+
     def delete_resource(self, namespace: str, kind: str, name: str) -> Dict[str, Any]:
         if kind == "Pod":
             self.core_v1.delete_namespaced_pod(name, namespace)
         elif kind == "NetworkPolicy":
             self.net_v1.delete_namespaced_network_policy(name, namespace)
+        elif kind == "ResourceQuota":
+            self.core_v1.delete_namespaced_resource_quota(name, namespace)
         elif kind == "ValidatingWebhookConfiguration":
             self.admission_v1.delete_validating_webhook_configuration(name)
         elif kind == "MutatingWebhookConfiguration":
@@ -1029,26 +1126,161 @@ class LiveK8sAdapter:
             patch_body["spec"]["template"] = {"spec": {"containers": [container_patch]}}
         return patch_body
 
+    def _apply_deployment_manifest_edits(
+        self,
+        current: Dict[str, Any],
+        args: PatchDeploymentInput,
+    ) -> Dict[str, Any]:
+        updated = copy.deepcopy(current)
+        spec = updated.setdefault("spec", {})
+        if args.replicas is not None:
+            spec["replicas"] = args.replicas
+
+        pod_spec = spec.setdefault("template", {}).setdefault("spec", {})
+        if args.node_selector is not None:
+            if len(args.node_selector) == 0:
+                pod_spec.pop("nodeSelector", None)
+            else:
+                pod_spec["nodeSelector"] = dict(args.node_selector)
+
+        if args.remove_init_container:
+            inits = [
+                c
+                for c in (pod_spec.get("initContainers") or [])
+                if c.get("name") != args.remove_init_container
+            ]
+            if inits:
+                pod_spec["initContainers"] = inits
+            else:
+                pod_spec.pop("initContainers", None)
+
+        needs_container_edit = any(
+            [
+                args.image is not None,
+                bool(args.env_updates),
+                bool(args.env_remove),
+                args.command is not None,
+                args.args is not None,
+                args.container_ports is not None,
+                args.limits is not None,
+                args.requests is not None,
+                args.security_context is not None,
+            ]
+        )
+        if needs_container_edit:
+            containers = list(pod_spec.get("containers") or [])
+            target_name = args.container or args.deployment
+            target_c: Optional[Dict[str, Any]] = None
+            for c in containers:
+                if c.get("name") == target_name:
+                    target_c = c
+                    break
+            if target_c is None and len(containers) == 1:
+                target_c = containers[0]
+            if target_c is None and args.container is None and containers:
+                target_c = containers[0]
+            if target_c is None:
+                target_c = {"name": target_name}
+                containers.append(target_c)
+            pod_spec["containers"] = containers
+
+            if args.image is not None:
+                target_c["image"] = args.image
+            if args.command is not None:
+                target_c["command"] = list(args.command)
+            if args.args is not None:
+                target_c["args"] = list(args.args)
+
+            if args.env_remove or args.env_updates:
+                remove_set = set(args.env_remove) | set(args.env_updates.keys())
+                # Deduplicate existing env entries by name (eliminating env shadowing)
+                deduped: List[Dict[str, Any]] = []
+                seen_names: Dict[str, int] = {}
+                for item in (target_c.get("env") or []):
+                    ename = item.get("name")
+                    if ename in remove_set:
+                        continue
+                    if ename is not None and ename in seen_names:
+                        deduped[seen_names[ename]] = item
+                    else:
+                        if ename is not None:
+                            seen_names[ename] = len(deduped)
+                        deduped.append(item)
+                for k, v in args.env_updates.items():
+                    deduped.append({"name": k, "value": v})
+                target_c["env"] = deduped
+
+            if args.container_ports is not None:
+                existing_ports = list(target_c.get("ports") or [])
+                if len(existing_ports) == len(args.container_ports) and existing_ports:
+                    new_ports = []
+                    for old_p, new_num in zip(existing_ports, args.container_ports):
+                        p_copy = copy.deepcopy(old_p)
+                        p_copy["containerPort"] = new_num
+                        new_ports.append(p_copy)
+                    target_c["ports"] = new_ports
+                else:
+                    target_c["ports"] = [
+                        {"containerPort": p, "protocol": "TCP"} for p in args.container_ports
+                    ]
+
+            if args.limits or args.requests:
+                resources = target_c.setdefault("resources", {})
+                if args.limits:
+                    resources.setdefault("limits", {}).update(args.limits.model_dump(exclude_none=True))
+                if args.requests:
+                    resources.setdefault("requests", {}).update(args.requests.model_dump(exclude_none=True))
+
+            if args.security_context is not None:
+                sc = target_c.setdefault("securityContext", {})
+                if args.security_context.run_as_user is not None:
+                    sc["runAsUser"] = args.security_context.run_as_user
+                if args.security_context.run_as_non_root is not None:
+                    sc["runAsNonRoot"] = args.security_context.run_as_non_root
+                if args.security_context.read_only_root_filesystem is not None:
+                    sc["readOnlyRootFilesystem"] = args.security_context.read_only_root_filesystem
+                if args.security_context.privileged is not None:
+                    sc["privileged"] = args.security_context.privileged
+
+        return updated
+
     def patch_deployment(self, args: PatchDeploymentInput) -> Dict[str, Any]:
         self.calls.append(("k8s.patch_deployment", args.model_dump()))
         current = self.backend.get_resource(args.namespace, "Deployment", args.deployment)
-        patch_body = self._build_workload_patch(
-            args.deployment,
-            args.replicas,
-            args.container,
-            args.image,
-            args.env_updates,
-            args.limits,
-            args.requests,
-            args.security_context,
-            env_remove=args.env_remove,
-            command=args.command,
-            args_list=args.args,
-            current_manifest=current,
+        needs_replace = any(
+            [
+                bool(args.env_remove),
+                bool(args.env_updates),
+                bool(args.remove_init_container),
+                args.container_ports is not None,
+                args.node_selector is not None,
+                args.command is not None,
+                args.args is not None,
+            ]
         )
-        self.backend.patch_resource(args.namespace, "Deployment", args.deployment, patch_body, dry_run=True)
-        snap_id = self._capture_snapshot(args.namespace, "Deployment", args.deployment)
-        self.backend.patch_resource(args.namespace, "Deployment", args.deployment, patch_body, dry_run=False)
+        if needs_replace:
+            updated = self._apply_deployment_manifest_edits(current, args)
+            self.backend.replace_resource(args.namespace, "Deployment", args.deployment, updated, dry_run=True)
+            snap_id = self._capture_snapshot(args.namespace, "Deployment", args.deployment)
+            self.backend.replace_resource(args.namespace, "Deployment", args.deployment, updated, dry_run=False)
+        else:
+            patch_body = self._build_workload_patch(
+                args.deployment,
+                args.replicas,
+                args.container,
+                args.image,
+                args.env_updates,
+                args.limits,
+                args.requests,
+                args.security_context,
+                env_remove=args.env_remove,
+                command=args.command,
+                args_list=args.args,
+                current_manifest=current,
+            )
+            self.backend.patch_resource(args.namespace, "Deployment", args.deployment, patch_body, dry_run=True)
+            snap_id = self._capture_snapshot(args.namespace, "Deployment", args.deployment)
+            self.backend.patch_resource(args.namespace, "Deployment", args.deployment, patch_body, dry_run=False)
         return {
             "status": "patched",
             "kind": "Deployment",
@@ -1239,22 +1471,25 @@ class LiveK8sAdapter:
     def patch_cronjob(self, args: PatchCronJobInput) -> Dict[str, Any]:
         self.calls.append(("k8s.patch_cronjob", args.model_dump()))
         current = self.backend.get_resource(args.namespace, "CronJob", args.name)
-        spec_patch: Dict[str, Any] = {}
+        updated = copy.deepcopy(current)
+        spec = updated.setdefault("spec", {})
         if args.suspend is not None:
-            spec_patch["suspend"] = args.suspend
+            spec["suspend"] = args.suspend
 
-        pod_spec = copy.deepcopy(
-            ((current.get("spec") or {}).get("jobTemplate") or {})
-            .get("spec", {})
-            .get("template", {})
-            .get("spec", {})
-        )
+        job_spec = spec.setdefault("jobTemplate", {}).setdefault("spec", {})
+        if args.active_deadline_seconds is not None:
+            job_spec["activeDeadlineSeconds"] = args.active_deadline_seconds
+
+        pod_spec = job_spec.setdefault("template", {}).setdefault("spec", {})
         containers = list(pod_spec.get("containers") or [])
         init_containers = list(pod_spec.get("initContainers") or [])
 
         if args.convert_sidecar_to_native_init:
             moved = [c for c in containers if c.get("name") == args.convert_sidecar_to_native_init]
             containers = [c for c in containers if c.get("name") != args.convert_sidecar_to_native_init]
+            init_containers = [
+                c for c in init_containers if c.get("name") != args.convert_sidecar_to_native_init
+            ]
             for sc in moved:
                 sc_copy = copy.deepcopy(sc)
                 sc_copy["restartPolicy"] = "Always"
@@ -1264,21 +1499,36 @@ class LiveK8sAdapter:
         elif args.remove_container:
             pod_spec["containers"] = [c for c in containers if c.get("name") != args.remove_container]
 
-        job_spec_patch: Dict[str, Any] = {}
-        if args.active_deadline_seconds is not None:
-            job_spec_patch["activeDeadlineSeconds"] = args.active_deadline_seconds
-        if args.convert_sidecar_to_native_init or args.remove_container:
-            job_spec_patch["template"] = {"spec": pod_spec}
-        if job_spec_patch:
-            spec_patch["jobTemplate"] = {"spec": job_spec_patch}
-
-        patch_body = {"spec": spec_patch}
-        self.backend.patch_resource(args.namespace, "CronJob", args.name, patch_body, dry_run=True)
+        # Full replace avoids Kubernetes Strategic Merge Patch leaving duplicate container names (HTTP 422)
+        self.backend.replace_resource(args.namespace, "CronJob", args.name, updated, dry_run=True)
         snap_id = self._capture_snapshot(args.namespace, "CronJob", args.name)
-        self.backend.patch_resource(args.namespace, "CronJob", args.name, patch_body, dry_run=False)
+        self.backend.replace_resource(args.namespace, "CronJob", args.name, updated, dry_run=False)
         return {
             "status": "patched",
             "kind": "CronJob",
+            "namespace": args.namespace,
+            "name": args.name,
+            "snapshot_id": snap_id,
+        }
+
+    def patch_resource_quota(self, args: PatchResourceQuotaInput) -> Dict[str, Any]:
+        self.calls.append(("k8s.patch_resource_quota", args.model_dump()))
+        snap_id = self._capture_snapshot(args.namespace, "ResourceQuota", args.name)
+        if args.delete_quota:
+            self.backend.delete_resource(args.namespace, "ResourceQuota", args.name)
+            return {
+                "status": "deleted",
+                "kind": "ResourceQuota",
+                "namespace": args.namespace,
+                "name": args.name,
+                "snapshot_id": snap_id,
+            }
+        patch_body = {"spec": {"hard": dict(args.hard_limits or {})}}
+        self.backend.patch_resource(args.namespace, "ResourceQuota", args.name, patch_body, dry_run=True)
+        self.backend.patch_resource(args.namespace, "ResourceQuota", args.name, patch_body, dry_run=False)
+        return {
+            "status": "patched",
+            "kind": "ResourceQuota",
             "namespace": args.namespace,
             "name": args.name,
             "snapshot_id": snap_id,
@@ -1375,13 +1625,38 @@ class LiveK8sAdapter:
             raise KeyError(f"Snapshot not found for rollback (snapshot_id={snap_id})")
 
         snap = self.snapshots[snap_id]
-        self.backend.patch_resource(
-            snap["namespace"],
-            snap["kind"],
-            snap["name"],
-            snap["manifest"],
-            dry_run=False,
-        )
+        manifest = copy.deepcopy(snap["manifest"])
+        if snap["kind"] in {"Deployment", "CronJob", "ResourceQuota"}:
+            try:
+                live = self.backend.get_resource(snap["namespace"], snap["kind"], snap["name"])
+                live_rv = (live.get("metadata") or {}).get("resourceVersion")
+                if live_rv and isinstance(manifest.get("metadata"), dict):
+                    manifest["metadata"]["resourceVersion"] = live_rv
+                self.backend.replace_resource(
+                    snap["namespace"],
+                    snap["kind"],
+                    snap["name"],
+                    manifest,
+                    dry_run=False,
+                )
+            except KeyError:
+                self.backend.patch_resource(
+                    snap["namespace"],
+                    snap["kind"],
+                    snap["name"],
+                    manifest,
+                    dry_run=False,
+                )
+        else:
+            if isinstance(manifest.get("metadata"), dict):
+                manifest["metadata"].pop("resourceVersion", None)
+            self.backend.patch_resource(
+                snap["namespace"],
+                snap["kind"],
+                snap["name"],
+                manifest,
+                dry_run=False,
+            )
         return {
             "status": "restored",
             "snapshot_id": snap_id,

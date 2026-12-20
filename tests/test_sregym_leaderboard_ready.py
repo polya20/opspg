@@ -642,3 +642,233 @@ def test_tc33_k8s_service_proxy_observability_and_deadline_guard():
     assert "DEADLINE_REACHED" in (out.escalation_reason or "")
     assert out.diagnosis is not None
     assert "DEADLINE_NOTICE" in (solver.last_envelope or "")
+
+
+def test_tc34_v05_replace_dedup_env_node_selector_init_container_ports_cronjob_and_quota():
+    backend = InMemoryClusterBackend(
+        resources={
+            ("astronomy-shop", "Deployment", "frontend-proxy"): {
+                "metadata": {"name": "frontend-proxy", "resourceVersion": "42"},
+                "spec": {
+                    "replicas": 1,
+                    "template": {
+                        "spec": {
+                            "nodeSelector": {"kubernetes.io/hostname": "extra-node"},
+                            "initContainers": [
+                                {"name": "hang-init", "image": "busybox", "command": ["sleep", "99999"]},
+                                {"name": "keep-init", "image": "busybox"},
+                            ],
+                            "containers": [
+                                {
+                                    "name": "frontend-proxy",
+                                    "image": "envoy:1.28",
+                                    "ports": [{"name": "http", "containerPort": 9999, "protocol": "TCP"}],
+                                    "env": [
+                                        {"name": "FRONTEND_HOST", "value": "frontend"},
+                                        {"name": "FRONTEND_HOST", "value": "frontend-v1"},
+                                        {"name": "FRONTEND_PORT", "value": "8080"},
+                                    ],
+                                }
+                            ],
+                        }
+                    },
+                },
+            },
+            ("hotel-reservation", "CronJob", "audit-log-archiver"): {
+                "metadata": {"name": "audit-log-archiver", "resourceVersion": "7"},
+                "spec": {
+                    "jobTemplate": {
+                        "spec": {
+                            "template": {
+                                "spec": {
+                                    "containers": [
+                                        {"name": "archiver", "image": "busybox"},
+                                        {"name": "fluent-bit-sidecar", "image": "fluent/fluent-bit:2.2"},
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+            },
+            ("hotel-reservation", "ResourceQuota", "mem-quota"): {
+                "metadata": {"name": "mem-quota", "resourceVersion": "3"},
+                "spec": {"hard": {"limits.memory": "128Mi", "requests.memory": "64Mi"}},
+            },
+        }
+    )
+    adapter = LiveK8sAdapter(backend=backend)
+    registry = AdapterRegistry(live_k8s=adapter, live_only=True)
+
+    # 1. Deduplicate shadowed env, clear unschedulable nodeSelector, remove hang-init, and fix container port
+    dep_res = registry.execute(
+        "k8s.patch_deployment",
+        {
+            "namespace": "astronomy-shop",
+            "deployment": "frontend-proxy",
+            "env_updates": {"FRONTEND_HOST": "frontend"},
+            "node_selector": {},
+            "remove_init_container": "hang-init",
+            "container_ports": [8080],
+        },
+    )
+    dep = backend.resources[("astronomy-shop", "Deployment", "frontend-proxy")]
+    pod_spec = dep["spec"]["template"]["spec"]
+    assert "nodeSelector" not in pod_spec
+    assert [c["name"] for c in pod_spec["initContainers"]] == ["keep-init"]
+    env = pod_spec["containers"][0]["env"]
+    assert [e for e in env if e["name"] == "FRONTEND_HOST"] == [{"name": "FRONTEND_HOST", "value": "frontend"}]
+    assert len(env) == 2
+    assert pod_spec["containers"][0]["ports"] == [{"name": "http", "containerPort": 8080, "protocol": "TCP"}]
+    assert "replace" in backend.patch_history[-1]
+
+    # Snapshot rollback restores Deployment cleanly via replace_resource
+    registry.execute("k8s.restore_snapshot", {"namespace": "astronomy-shop", "snapshot_id": dep_res["snapshot_id"]})
+    restored_spec = backend.resources[("astronomy-shop", "Deployment", "frontend-proxy")]["spec"]["template"]["spec"]
+    assert restored_spec["nodeSelector"] == {"kubernetes.io/hostname": "extra-node"}
+    assert len(restored_spec["initContainers"]) == 2
+
+    # 2. CronJob sidecar conversion uses full replace (no duplicate container names)
+    registry.execute(
+        "k8s.patch_cronjob",
+        {
+            "namespace": "hotel-reservation",
+            "name": "audit-log-archiver",
+            "convert_sidecar_to_native_init": "fluent-bit-sidecar",
+        },
+    )
+    cj_pod = backend.resources[("hotel-reservation", "CronJob", "audit-log-archiver")]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    assert [c["name"] for c in cj_pod["containers"]] == ["archiver"]
+    assert cj_pod["initContainers"][0]["name"] == "fluent-bit-sidecar"
+    assert cj_pod["initContainers"][0]["restartPolicy"] == "Always"
+    assert "replace" in backend.patch_history[-1]
+
+    # 3. ResourceQuota patch & snapshot restore
+    q_res = registry.execute(
+        "k8s.patch_resource_quota",
+        {
+            "namespace": "hotel-reservation",
+            "name": "mem-quota",
+            "hard_limits": {"limits.memory": "4Gi", "requests.memory": "2Gi"},
+        },
+    )
+    assert backend.resources[("hotel-reservation", "ResourceQuota", "mem-quota")]["spec"]["hard"]["limits.memory"] == "4Gi"
+    registry.execute("k8s.restore_snapshot", {"namespace": "hotel-reservation", "snapshot_id": q_res["snapshot_id"]})
+    assert backend.resources[("hotel-reservation", "ResourceQuota", "mem-quota")]["spec"]["hard"]["limits.memory"] == "128Mi"
+
+
+def test_tc35_kube_system_readonly_probe_allowed_mutations_blocked_and_remediate_error_recovers():
+    store = SQLiteGraphStore(":memory:")
+    load_baseline_graph(store, K8S_BASELINE)
+    backend = InMemoryClusterBackend(
+        resources={
+            ("kube-system", "Service", "kube-dns"): {"spec": {"clusterIP": "10.96.0.10"}},
+            ("social-network", "ConfigMap", "nginx-conf"): {"data": {"resolver": "bad-dns"}},
+        }
+    )
+    registry = AdapterRegistry(live_k8s=LiveK8sAdapter(backend=backend), live_only=True)
+    policy = PolicyEngine(hmac_secret="test-secret")
+
+    # 1. Read-only probe on kube-system succeeds, recoverable remediation error feeds observation back instead of crashing
+    solver = StubSolverClient(
+        exploration_plan=[
+            ExplorationAction(
+                action="probe",
+                handler="k8s.list_resources",
+                arguments={"namespace": "kube-system", "kind": "Service"},
+                reasoning="Inspect kube-dns in kube-system (read-only)",
+            ),
+            ExplorationAction(
+                action="remediate",
+                handler="k8s.patch_configmap",
+                arguments={"namespace": "social-network", "name": "nonexistent-cm", "data_updates": {"k": "v"}},
+                reasoning="Try patching wrong ConfigMap name (recoverable K8s error)",
+            ),
+            ExplorationAction(
+                action="remediate",
+                handler="k8s.patch_configmap",
+                arguments={"namespace": "social-network", "name": "nginx-conf", "data_updates": {"resolver": "10.96.0.10"}},
+                diagnosis=DiagnosisReport(
+                    root_cause="nginx-conf resolver pointed to bad-dns instead of kube-dns",
+                    faulty_component="nginx-conf",
+                    fault_category="dns",
+                    evidence=["kube-dns clusterIP=10.96.0.10"],
+                    confidence=0.96,
+                ),
+                reasoning="Recover from error and patch actual nginx-conf",
+            ),
+        ]
+    )
+    runtime = OnlineInferenceRuntime(
+        store,
+        registry,
+        policy,
+        solver=solver,
+        enable_exploration=True,
+        auto_sign_exploration=True,
+        max_mutations=2,
+    )
+    ctx = IncidentContext(
+        incident_id="inc-tc35a",
+        root_service="nginx-thrift",
+        active_node_id="k8s_triage_entry",
+        telemetry={"oom_killed": False, "crash_loop": False, "config_mismatch": False, "error_rate": 0.0},
+    )
+    res = runtime.step(ctx)
+    assert res.status == IncidentStatus.RESOLVED
+    assert res.mutations_executed == 1
+    assert any("KeyError" in str(obs.get("output", {}).get("error", "")) for obs in res.observations)
+    assert backend.resources[("social-network", "ConfigMap", "nginx-conf")]["data"]["resolver"] == "10.96.0.10"
+
+    # 2. Mutations on kube-system are STILL hard-blocked by PolicyEngine
+    bad_mut_solver = StubSolverClient(
+        exploration_plan=[
+            ExplorationAction(
+                action="remediate",
+                handler="k8s.patch_service",
+                arguments={"namespace": "kube-system", "name": "kube-dns", "selector": {"k8s-app": "bad"}},
+                reasoning="Attempt unauthorized kube-system mutation",
+            )
+        ]
+    )
+    runtime2 = OnlineInferenceRuntime(
+        store,
+        registry,
+        policy,
+        solver=bad_mut_solver,
+        enable_exploration=True,
+        auto_sign_exploration=True,
+    )
+    ctx2 = ctx.model_copy(update={"incident_id": "inc-tc35b"})
+    with pytest.raises(PolicyViolationError, match="hard-blocked"):
+        runtime2.step(ctx2)
+
+
+def test_tc36_preflight_triage_collects_resource_quotas_and_redacted_secrets():
+    backend = InMemoryClusterBackend(
+        resources={
+            ("hotel-reservation", "ResourceQuota", "ns-mem-limit"): {
+                "spec": {"hard": {"limits.memory": "256Mi"}},
+                "status": {"used": {"limits.memory": "256Mi"}},
+            },
+            ("hotel-reservation", "LimitRange", "default-limits"): {
+                "spec": {"limits": [{"type": "Container", "default": {"memory": "64Mi"}}]}
+            },
+            ("hotel-reservation", "Secret", "db-credentials"): {
+                "type": "Opaque",
+                "keys": ["password", "username"],
+                "resourceVersion": "99",
+            },
+        }
+    )
+    registry = AdapterRegistry(live_k8s=LiveK8sAdapter(backend=backend), live_only=True)
+    collector = DeterministicTriageCollector(registry=registry)
+    digest = collector.collect("hotel-reservation")
+
+    assert digest.derived_telemetry["resource_quota_count"] == 2
+    assert {q["kind"] for q in digest.resource_quotas} == {"ResourceQuota", "LimitRange"}
+
+    # Secret listing works cleanly via k8s.list_resources
+    secrets = registry.execute("k8s.list_resources", {"namespace": "hotel-reservation", "kind": "Secret"})
+    assert secrets["count"] == 1
+    assert secrets["items"][0]["name"] == "db-credentials"

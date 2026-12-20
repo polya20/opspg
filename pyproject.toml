@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "opspg"
-version = "0.4.0"
+version = "0.5.0"
 description = "Procedural Graph SRE Remediation Platform: deterministic-first incident automation with 2-hop LLM scoping, zero-shell typed SDKs, bounded SREGym exploration, and human-gated self-evolution."
 readme = "README.md"
 requires-python = ">=3.11"

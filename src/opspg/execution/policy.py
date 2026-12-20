@@ -40,9 +40,9 @@ class PolicyEngine:
         if not hmac.compare_digest(expected, token):
             raise AuthorizationError(f"Invalid signed authorization token for node '{node.id}'")
 
-    def check_scope(self, params: Dict[str, Any]) -> None:
+    def check_scope(self, params: Dict[str, Any], *, read_only: bool = False) -> None:
         ns = params.get("namespace")
-        if ns and ns in self.blocked_namespaces:
+        if not read_only and ns and ns in self.blocked_namespaces:
             raise PolicyViolationError(f"Namespace '{ns}' is hard-blocked from automated actions")
         for key in ("db_instance_id", "instance_id", "deployment", "statefulset"):
             val = params.get(key)

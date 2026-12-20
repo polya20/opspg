@@ -99,6 +99,7 @@ class SREGymAgent:
             solver=solver,
             health_probe=health_probe,
             max_mutations=max_mutations,
+            max_hops=max(max_exploration_steps * 2 + 4, 24),
             enable_exploration=True,
             max_exploration_steps=max_exploration_steps,
             max_exploration_tokens=max_exploration_tokens,
@@ -140,6 +141,7 @@ class SREGymAgent:
                     or digest.network_policies
                     or digest.cronjobs_and_jobs
                     or digest.terminating_or_finalizer_resources
+                    or digest.resource_quotas
                 ):
                     initial_observations.append(
                         {"step": 0, "handler": "opspg.preflight_triage", "output": digest.model_dump()}

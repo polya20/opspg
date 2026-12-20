@@ -20,6 +20,7 @@ class TriageDigest(BaseModel):
     admission_webhooks: List[Dict[str, Any]] = Field(default_factory=list)
     cronjobs_and_jobs: List[Dict[str, Any]] = Field(default_factory=list)
     terminating_or_finalizer_resources: List[Dict[str, Any]] = Field(default_factory=list)
+    resource_quotas: List[Dict[str, Any]] = Field(default_factory=list)
     derived_telemetry: Dict[str, Any] = Field(default_factory=dict)
     estimated_tokens: int = 0
 
@@ -178,6 +179,12 @@ class DeterministicTriageCollector:
                     }
                 )
 
+        # 9. Namespace ResourceQuotas and LimitRanges (catches quota exhaustion / tight limits)
+        for qkind in ("ResourceQuota", "LimitRange"):
+            q_resp = self._safe_call("k8s.list_resources", {"namespace": namespace, "kind": qkind})
+            for item in q_resp.get("items", [])[:6]:
+                digest.resource_quotas.append({"kind": qkind, **item})
+
         digest.derived_telemetry = {
             "oom_killed": oom_detected,
             "crash_loop": crash_loop_detected,
@@ -188,6 +195,7 @@ class DeterministicTriageCollector:
             "admission_webhook_count": len(digest.admission_webhooks),
             "cronjob_job_anomaly_count": len(digest.cronjobs_and_jobs),
             "finalizer_stuck_count": len(digest.terminating_or_finalizer_resources),
+            "resource_quota_count": len(digest.resource_quotas),
         }
 
         serialized = json.dumps(digest.model_dump(exclude={"estimated_tokens"}), separators=(",", ":"))

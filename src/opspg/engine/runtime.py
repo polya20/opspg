@@ -3,6 +3,7 @@ import json
 import logging
 import time
 from typing import Any, Callable, Dict, Optional
+from pydantic import ValidationError
 
 logger = logging.getLogger("opspg.engine.runtime")
 from opspg.engine.expression import evaluate_condition
@@ -304,7 +305,7 @@ class OnlineInferenceRuntime:
                         f"Mutating handler '{plan.handler}' is hard-blocked during read-only exploration probe"
                     )
 
-                self.policy.check_scope(plan.arguments)
+                self.policy.check_scope(plan.arguments, read_only=True)
                 try:
                     output = self.registry.execute(plan.handler, plan.arguments)
                     exec_status = "SUCCESS"
@@ -394,7 +395,40 @@ class OnlineInferenceRuntime:
                 if token is None and self.auto_sign_exploration:
                     token = self.policy.sign_node_auth(ctx.incident_id, node_id)
 
-                receipt = self._execute_node(ctx, synthetic_node, plan.arguments, token, llm_used=True)
+                try:
+                    receipt = self._execute_node(ctx, synthetic_node, plan.arguments, token, llm_used=True)
+                except (PolicyViolationError, AuthorizationError, CircuitBreakerTrippedError, ValidationError):
+                    raise
+                except Exception as exc:
+                    err_msg = f"{type(exc).__name__}: {exc}"
+                    logger.warning(
+                        "[OpsPG step %d/%d] recoverable remediation error on %s: %s",
+                        step_idx + 1,
+                        self.max_exploration_steps,
+                        plan.handler,
+                        err_msg[:240],
+                    )
+                    ctx.observations.append(
+                        {
+                            "step": step_idx + 1,
+                            "handler": plan.handler,
+                            "args": plan.arguments,
+                            "output": {"error": err_msg},
+                        }
+                    )
+                    self.store.append_trajectory(
+                        TrajectoryStep(
+                            incident_id=ctx.incident_id,
+                            active_node_id=ctx.active_node_id,
+                            target_node_id=node_id,
+                            telemetry_snapshot=ctx.telemetry,
+                            llm_used=True,
+                            params=plan.arguments,
+                            policy_decision="REMEDIATION_ERROR",
+                            execution_result=err_msg[:300],
+                        )
+                    )
+                    continue
                 ctx.hops_executed += 1
                 ctx.mutations_executed += 1
 

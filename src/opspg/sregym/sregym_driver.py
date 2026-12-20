@@ -244,7 +244,7 @@ def run_conductor_session(
         registry=registry,
         policy=policy,
         solver=solver,
-        max_mutations=3,
+        max_mutations=4,
         max_exploration_steps=max_exploration_steps,
         max_exploration_tokens=max_exploration_tokens,
         max_observation_chars=10000,

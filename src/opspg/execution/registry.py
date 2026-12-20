@@ -26,6 +26,7 @@ from opspg.execution.adapters.k8s_live import (
     PatchNetworkPolicyInput,
     PatchPvcInput,
     PatchRbacRoleInput,
+    PatchResourceQuotaInput,
     PatchServiceInput,
     PatchStatefulSetInput,
     PatchWebhookInput,
@@ -109,6 +110,7 @@ class AdapterRegistry:
         self.register("k8s.patch_network_policy", PatchNetworkPolicyInput, adapter.patch_network_policy, read_only=False, description="Dry-run validated typed patch or safe deletion for a NetworkPolicy")
         self.register("k8s.patch_ingress", PatchIngressInput, adapter.patch_ingress, read_only=False, description="Dry-run validated typed patch for an Ingress backend or annotations")
         self.register("k8s.patch_pvc", PatchPvcInput, adapter.patch_pvc, read_only=False, description="Dry-run validated typed patch for a PersistentVolumeClaim storage request or class")
+        self.register("k8s.patch_resource_quota", PatchResourceQuotaInput, adapter.patch_resource_quota, read_only=False, description="Dry-run validated typed update or removal of a namespace ResourceQuota")
         self.register("k8s.patch_rbac_role", PatchRbacRoleInput, adapter.patch_rbac_role, read_only=False, description="Least-privilege typed patch for a namespaced RBAC Role (wildcards blocked)")
         self.register("k8s.patch_cluster_role", PatchClusterRoleInput, adapter.patch_cluster_role, read_only=False, description="Least-privilege typed patch for a ClusterRole (wildcards blocked)")
         self.register("k8s.patch_cronjob", PatchCronJobInput, adapter.patch_cronjob, read_only=False, description="Typed patch for a CronJob (convert blocking sidecar to native initContainer, remove container, suspend, or set activeDeadlineSeconds)")
