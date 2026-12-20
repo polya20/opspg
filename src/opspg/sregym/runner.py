@@ -76,11 +76,12 @@ class SREGymAgent:
         registry: AdapterRegistry,
         policy: PolicyEngine,
         solver: SolverClient,
+        probe_solver: Optional[SolverClient] = None,
         health_probe: Optional[Callable[[IncidentContext], Dict[str, float]]] = None,
         max_mutations: int = 2,
         max_exploration_steps: int = 8,
         max_exploration_tokens: int = 12000,
-        max_observation_chars: int = 10000,
+        max_observation_chars: int = 5500,
         auto_sign_mutations: bool = True,
         enable_preflight_triage: bool = True,
         deadline_monotonic: Optional[float] = None,
@@ -89,6 +90,7 @@ class SREGymAgent:
         self.registry = registry
         self.policy = policy
         self.solver = solver
+        self.probe_solver = probe_solver
         self.auto_sign_mutations = auto_sign_mutations
         self.enable_preflight_triage = enable_preflight_triage
         self.triage_collector = DeterministicTriageCollector(registry=registry)
@@ -97,6 +99,7 @@ class SREGymAgent:
             registry=registry,
             policy=policy,
             solver=solver,
+            probe_solver=probe_solver,
             health_probe=health_probe,
             max_mutations=max_mutations,
             max_hops=max(max_exploration_steps * 2 + 4, 24),
@@ -118,7 +121,9 @@ class SREGymAgent:
         prior_context: Optional[IncidentContext] = None,
     ) -> SREGymIncidentResult:
         t0 = time.perf_counter()
-        baseline_tokens = getattr(self.solver, "tokens_used", 0)
+        baseline_tokens = int(getattr(self.solver, "tokens_used", 0) or 0) + (
+            int(getattr(self.probe_solver, "tokens_used", 0) or 0) if self.probe_solver is not None else 0
+        )
         self.runtime.allow_mutations = allow_mutations
 
         preflight_telemetry: Dict[str, Any] = {}
@@ -208,7 +213,10 @@ class SREGymAgent:
             if mitigation_oracle is not None
             else (final_ctx.status == IncidentStatus.RESOLVED)
         )
-        tokens_delta = max(0, getattr(self.solver, "tokens_used", 0) - baseline_tokens)
+        current_tokens = int(getattr(self.solver, "tokens_used", 0) or 0) + (
+            int(getattr(self.probe_solver, "tokens_used", 0) or 0) if self.probe_solver is not None else 0
+        )
+        tokens_delta = max(0, current_tokens - baseline_tokens)
         if tokens_delta == 0 and final_ctx.tokens_used > 0:
             tokens_delta = final_ctx.tokens_used
 

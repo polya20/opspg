@@ -26,6 +26,7 @@ STRICT SECURITY & EFFICIENCY RULES:
    - If a resource is stuck Terminating with a finalizer, inspect the owning controller deployment/logs and its RBAC `Role`/`ClusterRole` — fix the controller's permissions/bug rather than only clearing the finalizer.
    - If pods fail authentication after a credential change, compare `Secret` metadata (`resourceVersion`/`creationTimestamp`) against pod start times and restart stale Deployments.
    - After fixing an upstream stateful/auth service or webhook, also restart any CrashLooping or stale downstream Deployments using `"needs_followup": true`.
+   - If preflight triage shows 0 unhealthy pods, 0 empty endpoints, 0 NetworkPolicies, and 0 webhooks, immediately check `obs.prom_query` / `obs.jaeger_traces` (if registered) or inspect backend service logs and Deployment env/args rather than stopping at frontend startup logs.
 6. Once root cause is identified, emit `action="diagnose"` (in `READ_ONLY_DIAGNOSIS` mode) or `action="remediate"` (in `MITIGATION_AND_DIAGNOSIS` mode) AND ALWAYS include a precise `diagnosis` object naming:
    - exact faulty component & Kubernetes namespace
    - exact faulty resource name, selector/label/port/config defect, and failure mechanism

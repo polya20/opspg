@@ -219,10 +219,20 @@ def run_conductor_session(
         or os.environ.get("MODEL")
         or os.environ.get("OPSPG_MODEL")
     )
-    logger.info("OpsPG driver initialized: provider=%s model=%s namespace=%s", chosen_provider, chosen_model or "default", namespace)
+    probe_solver: Optional[SolverClient] = None
+    probe_model_name: Optional[str] = None
     if solver is None:
         if chosen_provider == "gemini":
-            solver = GeminiSolverClient(model=chosen_model or "gemini-4-carbon", max_tokens=8192)
+            primary_model = chosen_model or "gemini-4-carbon"
+            solver = GeminiSolverClient(model=primary_model, max_tokens=8192)
+            probe_env = os.environ.get("OPSPG_PROBE_MODEL", "").strip()
+            if probe_env.lower() not in {"none", "off", "false", "0"}:
+                if probe_env:
+                    probe_model_name = probe_env
+                elif any(tag in primary_model.lower() for tag in ("carbon", "neon", "pro")):
+                    probe_model_name = "gemini-4-hydrogen"
+                if probe_model_name and probe_model_name != primary_model:
+                    probe_solver = GeminiSolverClient(model=probe_model_name, max_tokens=4096)
         elif chosen_provider == "anthropic":
             solver = AnthropicSolverClient(model=chosen_model or "claude-sonnet-4-20250514", max_tokens=1200)
         elif chosen_provider == "stub":
@@ -234,6 +244,14 @@ def run_conductor_session(
                 max_tokens=1200,
             )
 
+    logger.info(
+        "OpsPG driver initialized: provider=%s model=%s probe_model=%s namespace=%s",
+        chosen_provider,
+        chosen_model or "default",
+        probe_model_name or "same",
+        namespace,
+    )
+
     remaining_s = status_info.get("agent_remaining_seconds")
     deadline_mono: Optional[float] = None
     if isinstance(remaining_s, (int, float)) and remaining_s > 60:
@@ -244,10 +262,11 @@ def run_conductor_session(
         registry=registry,
         policy=policy,
         solver=solver,
+        probe_solver=probe_solver,
         max_mutations=4,
         max_exploration_steps=max_exploration_steps,
         max_exploration_tokens=max_exploration_tokens,
-        max_observation_chars=10000,
+        max_observation_chars=5500,
         auto_sign_mutations=True,
         enable_preflight_triage=True,
         deadline_monotonic=deadline_mono,

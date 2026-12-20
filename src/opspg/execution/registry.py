@@ -143,21 +143,78 @@ class AdapterRegistry:
             if (not read_only_only or entry.read_only)
         ]
 
-    def describe_tools(self, *, read_only_only: bool = False) -> List[Dict[str, Any]]:
+    @staticmethod
+    def _compact_type(prop: Dict[str, Any], defs: Dict[str, Any]) -> str:
+        if "$ref" in prop:
+            ref_name = str(prop["$ref"]).rsplit("/", 1)[-1]
+            target = defs.get(ref_name, {})
+            if "properties" in target:
+                sub = ", ".join(
+                    f"{k}:{AdapterRegistry._compact_type(v, defs)}"
+                    for k, v in target["properties"].items()
+                )
+                return "{" + sub + "}"
+            return ref_name
+        if "anyOf" in prop:
+            non_null = [t for t in prop["anyOf"] if t.get("type") != "null"]
+            if len(non_null) == 1:
+                return AdapterRegistry._compact_type(non_null[0], defs)
+            return "|".join(AdapterRegistry._compact_type(t, defs) for t in non_null)
+        if "enum" in prop:
+            vals = prop["enum"]
+            if len(vals) <= 6:
+                return "enum[" + "|".join(str(v) for v in vals) + "]"
+            return f"enum[{len(vals)} values]"
+        ptype = prop.get("type", "any")
+        if ptype == "array":
+            item_t = AdapterRegistry._compact_type(prop.get("items", {}), defs)
+            return f"list[{item_t}]"
+        if ptype == "object":
+            ap = prop.get("additionalProperties")
+            if isinstance(ap, dict):
+                return f"dict[str,{AdapterRegistry._compact_type(ap, defs)}]"
+            return "dict"
+        return str(ptype)
+
+    def describe_tools(self, *, read_only_only: bool = False, compact: bool = True) -> List[Dict[str, Any]]:
         tools: List[Dict[str, Any]] = []
         for key, entry in self._handlers.items():
             if read_only_only and not entry.read_only:
                 continue
             schema = entry.schema_cls.model_json_schema()
+            if not compact:
+                tools.append(
+                    {
+                        "handler": key,
+                        "read_only": entry.read_only,
+                        "description": entry.description,
+                        "parameters": {
+                            "properties": schema.get("properties", {}),
+                            "required": schema.get("required", []),
+                        },
+                    }
+                )
+                continue
+            defs = schema.get("$defs") or {}
+            req = set(schema.get("required") or [])
+            params: Dict[str, str] = {}
+            for pname, pspec in (schema.get("properties") or {}).items():
+                tstr = self._compact_type(pspec, defs)
+                suffix = " (required)" if pname in req else "?"
+                default_val = pspec.get("default")
+                if default_val not in (None, {}, []) and pname not in req:
+                    suffix = f" (default={default_val!r})"
+                desc = str(pspec.get("description") or "").strip()
+                if desc:
+                    params[pname] = f"{tstr}{suffix}: {desc[:90]}"
+                else:
+                    params[pname] = f"{tstr}{suffix}"
             tools.append(
                 {
                     "handler": key,
                     "read_only": entry.read_only,
                     "description": entry.description,
-                    "parameters": {
-                        "properties": schema.get("properties", {}),
-                        "required": schema.get("required", []),
-                    },
+                    "params": params,
                 }
             )
         return tools

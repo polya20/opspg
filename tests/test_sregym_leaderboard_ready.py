@@ -872,3 +872,106 @@ def test_tc36_preflight_triage_collects_resource_quotas_and_redacted_secrets():
     secrets = registry.execute("k8s.list_resources", {"namespace": "hotel-reservation", "kind": "Secret"})
     assert secrets["count"] == 1
     assert secrets["items"][0]["name"] == "db-credentials"
+
+
+def test_tc37_v051_compact_tool_catalog_observation_compression_and_dual_model_routing():
+    backend = _make_rich_sregym_cluster()
+    adapter = LiveK8sAdapter(backend=backend)
+    registry = AdapterRegistry(live_k8s=adapter, live_only=True)
+
+    # 1. Compact tool catalog cuts serialized prompt size >50% and resolves $ref inline
+    verbose_json = json.dumps(registry.describe_tools(compact=False))
+    compact_json = json.dumps(registry.describe_tools(compact=True))
+    assert len(compact_json) < len(verbose_json) * 0.55
+    assert "$ref" not in compact_json
+
+    # 2. Dual-model routing: cheap probe_solver handles read-only probes, then primary solver verifies diagnosis once
+    store = SQLiteGraphStore(":memory:")
+    load_baseline_graph(store, K8S_BASELINE)
+    policy = PolicyEngine(hmac_secret="test-secret")
+
+    probe_solver = StubSolverClient(
+        exploration_plan=[
+            ExplorationAction(
+                action="probe",
+                handler="k8s.describe_resource",
+                arguments={"namespace": "otel-demo", "kind": "Service", "name": "cart-svc"},
+                reasoning="Cheap probe model inspects Service",
+            ),
+            # Duplicate identical probe should be served from cache without calling backend twice
+            ExplorationAction(
+                action="probe",
+                handler="k8s.describe_resource",
+                arguments={"namespace": "otel-demo", "kind": "Service", "name": "cart-svc"},
+                reasoning="Duplicate probe attempt",
+            ),
+            ExplorationAction(
+                action="diagnose",
+                diagnosis=DiagnosisReport(
+                    root_cause="Draft: cart-svc selector mismatch",
+                    faulty_component="cart-svc",
+                    fault_category="network",
+                    evidence=["selector=wrong-label"],
+                    confidence=0.85,
+                ),
+                reasoning="Ready for primary model verification",
+            ),
+        ]
+    )
+    primary_solver = StubSolverClient(
+        exploration_plan=[
+            ExplorationAction(
+                action="diagnose",
+                diagnosis=DiagnosisReport(
+                    root_cause="Verified: Service otel-demo/cart-svc selector 'app=wrong-label' fails to match cart pods",
+                    faulty_component="otel-demo/Service/cart-svc",
+                    fault_category="service_selector_mismatch",
+                    evidence=["empty_endpoint_services=['cart-svc']", "selector={'app': 'wrong-label'}"],
+                    confidence=0.99,
+                ),
+                reasoning="Primary model verified root cause in 1 call",
+            )
+        ]
+    )
+    runtime = OnlineInferenceRuntime(
+        store,
+        registry,
+        policy,
+        solver=primary_solver,
+        probe_solver=probe_solver,
+        enable_exploration=True,
+        allow_mutations=False,
+        recent_observation_window=2,
+        compacted_observation_chars=120,
+    )
+    ctx = IncidentContext(
+        incident_id="inc-tc37",
+        root_service="cart",
+        active_node_id="k8s_triage_entry",
+        telemetry={"oom_killed": False, "crash_loop": False, "config_mismatch": False, "error_rate": 0.0},
+        observations=[
+            {"step": 0, "handler": "opspg.preflight_triage", "output": {"namespace": "otel-demo", "huge": "t" * 300}},
+            {"step": 1, "handler": "k8s.get_events", "args": {}, "output": {"blob": "x" * 1000}},
+            {"step": 2, "handler": "k8s.get_pod_logs", "args": {}, "output": {"blob": "y" * 1000}},
+            {"step": 3, "handler": "k8s.list_resources", "args": {}, "output": {"blob": "z" * 1000}},
+        ],
+    )
+    # Verify sliding-window compaction preserves step 0 + latest 2 probes, compacts older step 1
+    compacted = runtime._compact_observations(ctx.observations)
+    assert compacted[0]["step"] == 0 and "huge" in compacted[0]["output"]
+    assert compacted[1]["step"] == 1 and compacted[1]["output"]["compacted"] is True
+    assert len(compacted[1]["output"]["preview"]) == 120
+    assert compacted[2]["step"] == 2 and "blob" in compacted[2]["output"]
+    assert compacted[3]["step"] == 3 and "blob" in compacted[3]["output"]
+
+    # Run dual-model diagnosis
+    describe_calls_before = sum(1 for name, _ in adapter.calls if name == "k8s.describe_resource")
+    out = runtime.step(ctx)
+    describe_calls_after = sum(1 for name, _ in adapter.calls if name == "k8s.describe_resource")
+
+    assert describe_calls_after - describe_calls_before == 1  # duplicate probe cached!
+    assert probe_solver.exploration_calls == 3
+    assert primary_solver.exploration_calls == 1
+    assert out.diagnosis is not None
+    assert out.diagnosis.root_cause.startswith("Verified:")
+    assert any(obs.get("output", {}).get("cached_from_step") for obs in out.observations)

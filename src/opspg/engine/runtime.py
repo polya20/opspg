@@ -32,13 +32,16 @@ class OnlineInferenceRuntime:
         registry: AdapterRegistry,
         policy: PolicyEngine,
         solver: SolverClient | None = None,
+        probe_solver: SolverClient | None = None,
         health_probe: Callable[[IncidentContext], Dict[str, float]] | None = None,
         max_mutations: int = 2,
         max_hops: int = 8,
         enable_exploration: bool = False,
         max_exploration_steps: int = 8,
         max_exploration_tokens: int = 12000,
-        max_observation_chars: int = 10000,
+        max_observation_chars: int = 5500,
+        recent_observation_window: int = 3,
+        compacted_observation_chars: int = 700,
         auto_sign_exploration: bool = False,
         deadline_monotonic: Optional[float] = None,
         allow_mutations: bool = True,
@@ -47,6 +50,7 @@ class OnlineInferenceRuntime:
         self.registry = registry
         self.policy = policy
         self.solver = solver or StubSolverClient()
+        self.probe_solver = probe_solver
         self.health_probe = health_probe or (lambda ctx: {"error_rate": 0.01})
         self.max_mutations = max_mutations
         self.max_hops = max_hops
@@ -54,6 +58,8 @@ class OnlineInferenceRuntime:
         self.max_exploration_steps = max_exploration_steps
         self.max_exploration_tokens = max_exploration_tokens
         self.max_observation_chars = max_observation_chars
+        self.recent_observation_window = recent_observation_window
+        self.compacted_observation_chars = compacted_observation_chars
         self.auto_sign_exploration = auto_sign_exploration
         self.deadline_monotonic = deadline_monotonic
         self.allow_mutations = allow_mutations
@@ -228,6 +234,9 @@ class OnlineInferenceRuntime:
             else []
         )
 
+        verified_by_primary = False
+        seen_probes: Dict[str, int] = {}
+
         for step_idx in range(self.max_exploration_steps):
             if ctx.tokens_used >= self.max_exploration_tokens:
                 ctx.status = IncidentStatus.ESCALATED
@@ -251,26 +260,51 @@ class OnlineInferenceRuntime:
             )
             envelope = self._build_exploration_envelope(ctx, time_critical=time_critical)
             remaining = 1 if time_critical else (self.max_exploration_steps - step_idx)
+
+            # Dual-model routing: use fast/cheap probe_solver for read-only exploration turns,
+            # then hand off once to primary solver for high-precision final diagnosis & mitigation.
+            use_probe_solver = (
+                self.probe_solver is not None
+                and not self.allow_mutations
+                and not verified_by_primary
+                and not time_critical
+                and remaining > 1
+            )
+            active_solver = self.probe_solver if use_probe_solver else self.solver
+            assert active_solver is not None
+
             ctx.llm_calls += 1
-            plan = self.solver.plan_exploration(envelope, read_only_tools, remediation_tools, remaining)
+            plan = active_solver.plan_exploration(envelope, read_only_tools, remediation_tools, remaining)
+            combined_solver_tokens = int(getattr(self.solver, "tokens_used", 0) or 0) + (
+                int(getattr(self.probe_solver, "tokens_used", 0) or 0)
+                if self.probe_solver is not None
+                else 0
+            )
             ctx.tokens_used = max(
                 ctx.tokens_used,
-                getattr(self.solver, "tokens_used", 0) or (ctx.tokens_used + estimate_tokens(envelope)),
+                combined_solver_tokens or (ctx.tokens_used + estimate_tokens(envelope)),
             )
 
             if plan.diagnosis is not None:
                 ctx.diagnosis = plan.diagnosis
 
             logger.info(
-                "[OpsPG step %d/%d] action=%s handler=%s tokens=%d time_critical=%s reasoning=%s",
+                "[OpsPG step %d/%d] tier=%s action=%s handler=%s tokens=%d time_critical=%s reasoning=%s",
                 step_idx + 1,
                 self.max_exploration_steps,
+                "probe_model" if use_probe_solver else "primary_model",
                 plan.action,
                 plan.handler,
                 ctx.tokens_used,
                 time_critical,
                 (plan.reasoning or "")[:140],
             )
+
+            # When cheap probe_solver finishes gathering evidence, escalate once to primary solver
+            # to verify root cause & produce a high-precision diagnosis before submitting.
+            if use_probe_solver and plan.action != "probe":
+                verified_by_primary = True
+                continue
 
             if time_critical and plan.action == "probe":
                 ctx.status = IncidentStatus.ESCALATED
@@ -306,6 +340,21 @@ class OnlineInferenceRuntime:
                     )
 
                 self.policy.check_scope(plan.arguments, read_only=True)
+                probe_key = json.dumps({"h": plan.handler, "a": plan.arguments}, sort_keys=True, default=str)
+                if probe_key in seen_probes:
+                    ctx.observations.append(
+                        {
+                            "step": step_idx + 1,
+                            "handler": plan.handler,
+                            "args": plan.arguments,
+                            "output": {
+                                "cached_from_step": seen_probes[probe_key],
+                                "note": "Identical probe already executed — reuse earlier observation instead of repeating.",
+                            },
+                        }
+                    )
+                    continue
+
                 try:
                     output = self.registry.execute(plan.handler, plan.arguments)
                     exec_status = "SUCCESS"
@@ -315,6 +364,7 @@ class OnlineInferenceRuntime:
                     output = {"error": f"{type(exc).__name__}: {exc}"}
                     exec_status = f"PROBE_ERROR: {type(exc).__name__}"
                 trimmed_output = self._trim_observation(output)
+                seen_probes[probe_key] = step_idx + 1
                 ctx.observations.append(
                     {"step": step_idx + 1, "handler": plan.handler, "args": plan.arguments, "output": trimmed_output}
                 )
@@ -506,6 +556,31 @@ class OnlineInferenceRuntime:
         )
         return ctx
 
+    def _compact_observations(self, observations: list[Dict[str, Any]]) -> list[Dict[str, Any]]:
+        """Keep preflight triage + latest N probes full; compress older probes to slash token spend."""
+        triage = [o for o in observations if o.get("step") == 0]
+        probes = [o for o in observations if o.get("step") != 0][-10:]
+        cutoff = max(0, len(probes) - self.recent_observation_window)
+        compacted: list[Dict[str, Any]] = list(triage)
+        for idx, obs in enumerate(probes):
+            if idx < cutoff:
+                raw_out = json.dumps(obs.get("output", {}), default=str)
+                if len(raw_out) > self.compacted_observation_chars:
+                    compacted.append(
+                        {
+                            "step": obs.get("step"),
+                            "handler": obs.get("handler"),
+                            "args": obs.get("args"),
+                            "output": {
+                                "compacted": True,
+                                "preview": raw_out[: self.compacted_observation_chars],
+                            },
+                        }
+                    )
+                    continue
+            compacted.append(obs)
+        return compacted
+
     def _build_exploration_envelope(self, ctx: IncidentContext, *, time_critical: bool = False) -> str:
         payload: Dict[str, Any] = {
             "INCIDENT_ID": ctx.incident_id,
@@ -513,7 +588,7 @@ class OnlineInferenceRuntime:
             "STAGE_MODE": "MITIGATION_AND_DIAGNOSIS" if self.allow_mutations else "READ_ONLY_DIAGNOSIS",
             "UNTRUSTED_TELEMETRY": ctx.telemetry,
             "UNTRUSTED_LOGS": ctx.raw_logs[-20:],
-            "UNTRUSTED_OBSERVATIONS": ctx.observations[-10:],
+            "UNTRUSTED_OBSERVATIONS": self._compact_observations(ctx.observations),
             "CURRENT_DIAGNOSIS": ctx.diagnosis.model_dump() if ctx.diagnosis else None,
         }
         if not self.allow_mutations:
