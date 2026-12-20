@@ -125,6 +125,31 @@ class OpenAICompatibleSolverClient(SolverClient):
         return ExplorationAction.model_validate(parsed)
 
 
+class GeminiSolverClient(OpenAICompatibleSolverClient):
+    """Google Gemini solver via Gemini's official OpenAI-compatible API endpoint."""
+
+    DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+    def __init__(
+        self,
+        model: str = "gemini-2.5-pro",
+        api_key: Optional[str] = None,
+        base_url: str = DEFAULT_BASE_URL,
+        http_client: Optional[httpx.Client] = None,
+        temperature: float = 0.0,
+        max_tokens: int = 800,
+    ) -> None:
+        resolved_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
+        super().__init__(
+            model=model,
+            api_key=resolved_key,
+            base_url=base_url,
+            http_client=http_client,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+
 class AnthropicSolverClient(SolverClient):
     """Native Anthropic Messages API solver with JSON-envelope isolation and token accounting."""
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Bootstrap an ephemeral 8-vCPU / 32GB Ubuntu 22.04/24.04 cloud VM (AWS m6i.2xlarge or Hetzner CCX33)
+# Bootstrap an ephemeral 8-vCPU / 32GB Ubuntu 22.04/24.04 cloud VM (GCP n2-standard-8, AWS m6i.2xlarge, or Hetzner CCX33)
 # to run OpsPG v0.3 against live SREGym-Lite Kubernetes (KIND) clusters and capture submission artifacts.
 set -euo pipefail
 
-PROVIDER="${OPSPG_PROVIDER:-anthropic}"
-MODEL="${OPSPG_MODEL:-claude-sonnet-4-20250514}"
+PROVIDER="${OPSPG_PROVIDER:-gemini}"
+MODEL="${OPSPG_MODEL:-gemini-2.5-pro}"
 WORKDIR="${OPSPG_WORKDIR:-$HOME/sregym-bench}"
 
 echo "==> [1/5] Checking host resources (recommended: 8+ vCPU, 32GB RAM)"
@@ -60,10 +60,13 @@ echo "==> [5/5] Ready for live SREGym-Lite execution"
 cat <<EOF
 
 Bootstrap complete! Next steps on this VM:
-  1. Start SREGym's KIND cluster & Conductor per $WORKDIR/SREGym/README.md
-  2. Export your LLM API key:
-       export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY=...
-  3. Run OpsPG against an active SREGym fault:
+  1. If Docker was just installed, refresh group membership:
+       newgrp docker
+  2. Start SREGym's KIND cluster & Conductor per $WORKDIR/SREGym/README.md
+  3. Export your LLM API key:
+       export GEMINI_API_KEY=...      # default (--provider gemini)
+       # or ANTHROPIC_API_KEY=... / OPENAI_API_KEY=...
+  4. Run OpsPG against an active SREGym fault:
        $WORKDIR/opspg/.venv/bin/opspg-sregym \\
          --problem-id <sregym-problem-id> \\
          --namespace <target-namespace> \\

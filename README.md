@@ -130,11 +130,13 @@ pip install -e ".[k8s,dev]"
 # Offline smoke check (zero external cluster or API keys required)
 opspg-sregym --problem-id demo-smoke --offline-smoke
 
-# Live SREGym cluster run (OpenAI-compatible or Anthropic solver)
-OPENAI_API_KEY=... opspg-sregym \
+# Live SREGym cluster run (Gemini, OpenAI-compatible, or Anthropic solver)
+GEMINI_API_KEY=... opspg-sregym \
   --problem-id k8s-target-fault \
   --namespace default \
   --service frontend \
+  --provider gemini \
+  --model gemini-2.5-pro \
   --prometheus-url http://localhost:9090 \
   --jaeger-url http://localhost:16686 \
   --loki-url http://localhost:3100

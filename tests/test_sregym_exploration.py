@@ -6,7 +6,11 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from opspg.engine.llm_solver import AnthropicSolverClient, OpenAICompatibleSolverClient
+from opspg.engine.llm_solver import (
+    AnthropicSolverClient,
+    GeminiSolverClient,
+    OpenAICompatibleSolverClient,
+)
 from opspg.engine.runtime import OnlineInferenceRuntime
 from opspg.engine.solver import StubSolverClient
 from opspg.execution.adapters.k8s_live import InMemoryClusterBackend, LiveK8sAdapter
@@ -472,6 +476,17 @@ def test_tc23_frontier_llm_solvers_envelope_isolation_and_token_accounting():
     assert sel.target_node_id == "proc_throttle_ingress"
     assert ant.tokens_used == 360
     assert "UNTRUSTED_LOGS" in (ant.last_envelope or "")
+
+    gem = GeminiSolverClient(model="gemini-2.5-pro", api_key="test-gemini-key", http_client=client)
+    gem_exp = gem.plan_exploration(
+        data_envelope=json.dumps({"UNTRUSTED_LOGS": ["OOMKilled"]}),
+        read_only_tools=[{"handler": "k8s.get_events"}],
+        remediation_tools=[],
+        remaining_steps=4,
+    )
+    assert gem_exp.action == "probe"
+    assert gem.tokens_used == 500
+    assert captured_bodies[-1][0].startswith("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
 
 
 def test_tc24_sregym_agent_two_tier_suite_metrics():

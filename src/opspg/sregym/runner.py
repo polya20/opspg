@@ -8,7 +8,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from pydantic import BaseModel, Field
 
-from opspg.engine.llm_solver import AnthropicSolverClient, OpenAICompatibleSolverClient
+from opspg.engine.llm_solver import (
+    AnthropicSolverClient,
+    GeminiSolverClient,
+    OpenAICompatibleSolverClient,
+)
 from opspg.engine.runtime import OnlineInferenceRuntime
 from opspg.engine.solver import SolverClient, StubSolverClient
 from opspg.execution.adapters.k8s_live import (
@@ -229,8 +233,8 @@ class SREGymAgent:
 
 def build_default_sregym_agent(
     *,
-    provider: str = "openai",
-    model: str = "gpt-4.1",
+    provider: str = "gemini",
+    model: Optional[str] = None,
     kubeconfig: Optional[str] = None,
     prometheus_url: str = "http://localhost:9090",
     jaeger_url: str = "http://localhost:16686",
@@ -254,11 +258,13 @@ def build_default_sregym_agent(
 
     if dry_run_offline:
         solver: SolverClient = StubSolverClient()
+    elif provider == "gemini":
+        solver = GeminiSolverClient(model=model or "gemini-2.5-pro")
     elif provider == "anthropic":
-        solver = AnthropicSolverClient(model=model)
+        solver = AnthropicSolverClient(model=model or "claude-sonnet-4-20250514")
     else:
         solver = OpenAICompatibleSolverClient(
-            model=model,
+            model=model or "gpt-4.1",
             base_url=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"),
         )
 
@@ -266,12 +272,12 @@ def build_default_sregym_agent(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run OpsPG v0.2 against an SREGym incident specification")
+    parser = argparse.ArgumentParser(description="Run OpsPG v0.3 against an SREGym incident specification")
     parser.add_argument("--problem-id", required=True, help="SREGym problem identifier")
     parser.add_argument("--namespace", default="default", help="Target Kubernetes namespace")
     parser.add_argument("--service", default="frontend", help="Root service name")
-    parser.add_argument("--provider", choices=["openai", "anthropic"], default="openai")
-    parser.add_argument("--model", default="gpt-4.1")
+    parser.add_argument("--provider", choices=["gemini", "openai", "anthropic"], default="gemini")
+    parser.add_argument("--model", default=None, help="Model name (defaults: gemini-2.5-pro / gpt-4.1 / claude-sonnet-4-20250514)")
     parser.add_argument("--kubeconfig", default=None)
     parser.add_argument("--prometheus-url", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
     parser.add_argument("--jaeger-url", default=os.environ.get("JAEGER_URL", "http://localhost:16686"))
