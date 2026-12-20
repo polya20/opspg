@@ -164,7 +164,7 @@ class OnlineInferenceRuntime:
         if target_node.action_type == ActionType.MUTATION:
             ctx.mutations_executed += 1
             # 5. Post-mutation health probe & automatic rollback
-            baseline_err = float(ctx.telemetry.get("error_rate", 0.05))
+            baseline_err = max(float(ctx.telemetry.get("error_rate", 0.05)), 0.05)
             post_health = self.health_probe(ctx)
             post_err = float(post_health.get("error_rate", 0.0))
             if post_err > baseline_err * 1.2:
@@ -331,7 +331,7 @@ class OnlineInferenceRuntime:
                 ctx.hops_executed += 1
                 ctx.mutations_executed += 1
 
-                baseline_err = float(ctx.telemetry.get("error_rate", 0.05))
+                baseline_err = max(float(ctx.telemetry.get("error_rate", 0.05)), 0.05)
                 post_health = self.health_probe(ctx)
                 post_err = float(post_health.get("error_rate", 0.0))
                 if post_err > baseline_err * 1.2:

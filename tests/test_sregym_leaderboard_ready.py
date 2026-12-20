@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import httpx
 import pytest
 
 from opspg.engine.runtime import CircuitBreakerTrippedError, OnlineInferenceRuntime
@@ -13,6 +14,7 @@ from opspg.ingestion.bootstrap import load_baseline_graph
 from opspg.models.incident import DiagnosisReport, ExplorationAction, IncidentContext, IncidentStatus
 from opspg.sregym.conductor_bridge import SREGymConductorBridge
 from opspg.sregym.runner import SREGymAgent, SREGymIncidentSpec
+from opspg.sregym.sregym_driver import run_conductor_session
 from opspg.sregym.triage import DeterministicTriageCollector
 from opspg.store.sqlite_store import SQLiteGraphStore
 
@@ -403,3 +405,67 @@ def test_tc29_and_tc30_multi_layer_sregym_agent_and_submission_artifact(tmp_path
     md = bridge.format_leaderboard_markdown(report)
     assert "OpsPG-v0.3" in md
     assert "**100.0**" in md
+
+
+def test_tc31_native_sregym_conductor_driver_diagnosis_and_mitigation_loop(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("AGENT_LOGS_DIR", str(tmp_path))
+    monkeypatch.setenv("PROBLEM_ID", "network_policy_block")
+
+    state = {"stage": "diagnosis", "submitted": []}
+
+    def conductor_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/get_app":
+            return httpx.Response(
+                200,
+                json={
+                    "app_name": "otel-demo",
+                    "namespace": "otel-demo",
+                    "namespaces": ["otel-demo"],
+                    "descriptions": "OpenTelemetry demo shop",
+                    "stages": ["diagnosis", "mitigation"],
+                },
+            )
+        if request.url.path == "/status":
+            return httpx.Response(200, json={"stage": state["stage"], "agent_remaining_seconds": 480.0})
+        if request.url.path == "/submit":
+            body = json.loads(request.content.decode())
+            state["submitted"].append(body)
+            if body.get("stage") == "diagnosis":
+                state["stage"] = "mitigation"
+                return httpx.Response(200, json={"status": "200", "message": "Diagnosis accepted", "stage": "diagnosis"})
+            state["stage"] = "done"
+            return httpx.Response(200, json={"status": "200", "message": "Mitigation accepted", "stage": "mitigation"})
+        return httpx.Response(404)
+
+    backend = _make_rich_sregym_cluster()
+    solver = StubSolverClient(
+        exploration_plan=[
+            ExplorationAction(
+                action="remediate",
+                handler="k8s.patch_network_policy",
+                arguments={"namespace": "otel-demo", "name": "deny-cart-ingress", "delete_policy": True},
+                diagnosis=DiagnosisReport(
+                    root_cause="NetworkPolicy deny-cart-ingress blocks all ingress to cart pods",
+                    faulty_component="deny-cart-ingress",
+                    fault_category="network",
+                    evidence=["network_policies=['deny-cart-ingress']"],
+                    confidence=0.98,
+                ),
+                reasoning="Remove broken NetworkPolicy blocking cart traffic",
+            )
+        ]
+    )
+    mock_conductor = httpx.Client(transport=httpx.MockTransport(conductor_handler))
+    summary = run_conductor_session(
+        conductor_url="http://conductor.local:8000",
+        http_client=mock_conductor,
+        cluster_backend=backend,
+        solver=solver,
+        poll_interval=0.01,
+    )
+    assert len(state["submitted"]) == 2
+    assert state["submitted"][0]["stage"] == "diagnosis"
+    assert "deny-cart-ingress" in state["submitted"][0]["solution"]
+    assert state["submitted"][1]["stage"] == "mitigation"
+    assert ("otel-demo", "NetworkPolicy", "deny-cart-ingress") not in backend.resources
+    assert Path(summary["trajectory_file"]).exists()
