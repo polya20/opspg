@@ -171,12 +171,31 @@ def run_conductor_session(
 
     backend = cluster_backend or KubernetesClientBackend(kubeconfig=os.environ.get("KUBECONFIG"))
     live_k8s = LiveK8sAdapter(backend=backend)
-    obs = ObservabilityAdapter(
-        prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
-        jaeger_url=os.environ.get("JAEGER_URL", "http://localhost:16686"),
-        loki_url=os.environ.get("LOKI_URL", "http://localhost:3100"),
-        http_client=obs_http_client,
-    )
+
+    # Only register local Prometheus/Jaeger/Loki HTTP adapters if reachable (or injected in tests)
+    obs: Optional[ObservabilityAdapter] = None
+    if obs_http_client is not None:
+        obs = ObservabilityAdapter(
+            prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
+            jaeger_url=os.environ.get("JAEGER_URL", "http://localhost:16686"),
+            loki_url=os.environ.get("LOKI_URL", "http://localhost:3100"),
+            http_client=obs_http_client,
+        )
+    else:
+        prom_url = os.environ.get("PROMETHEUS_URL", "http://localhost:9090")
+        jaeger_url = os.environ.get("JAEGER_URL", "http://localhost:16686")
+        loki_url = os.environ.get("LOKI_URL", "http://localhost:3100")
+        any_obs_up = False
+        for probe_url in (f"{prom_url}/-/ready", f"{jaeger_url}/api/services", f"{loki_url}/ready"):
+            try:
+                httpx.get(probe_url, timeout=0.5)
+                any_obs_up = True
+                break
+            except Exception:
+                continue
+        if any_obs_up:
+            obs = ObservabilityAdapter(prometheus_url=prom_url, jaeger_url=jaeger_url, loki_url=loki_url)
+
     registry = AdapterRegistry(live_k8s=live_k8s, observability=obs)
     policy = PolicyEngine(hmac_secret=os.environ.get("OPSPG_HMAC_SECRET", "sregym-conductor-secret"))
 

@@ -169,8 +169,10 @@ class GeminiSolverClient(SolverClient):
         }
         resp = self._client.post(
             url,
-            params={"key": self.api_key},
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": self.api_key,
+            },
             json=body,
         )
         if resp.status_code >= 400:

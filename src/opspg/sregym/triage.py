@@ -16,6 +16,7 @@ class TriageDigest(BaseModel):
     empty_endpoint_services: List[str] = Field(default_factory=list)
     pending_pvcs: List[str] = Field(default_factory=list)
     network_policies: List[str] = Field(default_factory=list)
+    network_policy_specs: List[Dict[str, Any]] = Field(default_factory=list)
     admission_webhooks: List[Dict[str, Any]] = Field(default_factory=list)
     derived_telemetry: Dict[str, Any] = Field(default_factory=dict)
     estimated_tokens: int = 0
@@ -114,9 +115,14 @@ class DeterministicTriageCollector:
             if phase != "Bound" and pvc.get("name"):
                 digest.pending_pvcs.append(str(pvc["name"]))
 
-        # 5. Active NetworkPolicies
+        # 5. Active NetworkPolicies (include compact specs for immediate diagnosis)
         np_resp = self._safe_call("k8s.list_resources", {"namespace": namespace, "kind": "NetworkPolicy"})
         digest.network_policies = [str(n["name"]) for n in np_resp.get("items", []) if n.get("name")][:10]
+        digest.network_policy_specs = [
+            {"name": n.get("name"), "spec": n.get("spec", {})}
+            for n in np_resp.get("items", [])[:6]
+            if n.get("name")
+        ]
 
         # 6. Active Mutating/Validating Admission Webhooks (high-value SREGym control-plane signal)
         for kind in ("MutatingWebhookConfiguration", "ValidatingWebhookConfiguration"):

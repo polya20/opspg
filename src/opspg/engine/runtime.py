@@ -1,6 +1,9 @@
 from __future__ import annotations
 import json
+import logging
 from typing import Any, Callable, Dict, Optional
+
+logger = logging.getLogger("opspg.engine.runtime")
 from opspg.engine.expression import evaluate_condition
 from opspg.engine.solver import SolverClient, StubSolverClient
 from opspg.engine.subgraph import estimate_tokens, extract_2_hop_subgraph
@@ -240,11 +243,27 @@ class OnlineInferenceRuntime:
             if plan.diagnosis is not None:
                 ctx.diagnosis = plan.diagnosis
 
+            logger.info(
+                "[OpsPG step %d/%d] action=%s handler=%s tokens=%d reasoning=%s",
+                step_idx + 1,
+                self.max_exploration_steps,
+                plan.action,
+                plan.handler,
+                ctx.tokens_used,
+                (plan.reasoning or "")[:140],
+            )
+
             if plan.action == "probe":
                 if not plan.handler or not self.registry.is_registered(plan.handler):
-                    ctx.status = IncidentStatus.ESCALATED
-                    ctx.escalation_reason = f"EXPLORATION_INVALID_HANDLER: '{plan.handler}'"
-                    return ctx
+                    ctx.observations.append(
+                        {
+                            "step": step_idx + 1,
+                            "handler": plan.handler,
+                            "args": plan.arguments,
+                            "output": {"error": f"Unregistered handler '{plan.handler}'. Choose from READ_ONLY_TOOLS."},
+                        }
+                    )
+                    continue
                 if not self.registry.is_read_only(plan.handler):
                     self.store.append_trajectory(
                         TrajectoryStep(
@@ -263,7 +282,14 @@ class OnlineInferenceRuntime:
                     )
 
                 self.policy.check_scope(plan.arguments)
-                output = self.registry.execute(plan.handler, plan.arguments)
+                try:
+                    output = self.registry.execute(plan.handler, plan.arguments)
+                    exec_status = "SUCCESS"
+                except (PolicyViolationError, AuthorizationError):
+                    raise
+                except Exception as exc:
+                    output = {"error": f"{type(exc).__name__}: {exc}"}
+                    exec_status = f"PROBE_ERROR: {type(exc).__name__}"
                 trimmed_output = self._trim_observation(output)
                 ctx.observations.append(
                     {"step": step_idx + 1, "handler": plan.handler, "args": plan.arguments, "output": trimmed_output}
@@ -278,7 +304,7 @@ class OnlineInferenceRuntime:
                         llm_used=True,
                         params=plan.arguments,
                         policy_decision="ALLOW_PROBE",
-                        execution_result="SUCCESS",
+                        execution_result=exec_status,
                     )
                 )
                 continue
