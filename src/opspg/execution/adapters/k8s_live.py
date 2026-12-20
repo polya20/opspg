@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 import uuid
 from typing import Any, Dict, List, Literal, Optional, Protocol
@@ -23,9 +24,13 @@ ALLOWED_RESOURCE_KINDS = Literal[
     "Endpoints",
     "Role",
     "RoleBinding",
+    "ClusterRole",
+    "ClusterRoleBinding",
+    "ServiceAccount",
     "ValidatingWebhookConfiguration",
     "MutatingWebhookConfiguration",
     "Job",
+    "CronJob",
     "Node",
 ]
 
@@ -40,6 +45,19 @@ def _validate_selector(value: str) -> str:
     if not SAFE_LABEL_SELECTOR.match(value):
         raise ValueError(f"Invalid Kubernetes selector: '{value}'")
     return value
+
+
+def _clean_manifest(obj: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip noisy server-side-apply managedFields and last-applied-configuration bloat."""
+    cleaned = copy.deepcopy(obj)
+    meta = cleaned.get("metadata")
+    if isinstance(meta, dict):
+        meta.pop("managedFields", None)
+        meta.pop("managed_fields", None)
+        annotations = meta.get("annotations")
+        if isinstance(annotations, dict):
+            annotations.pop("kubectl.kubernetes.io/last-applied-configuration", None)
+    return cleaned
 
 
 class ListResourcesInput(BaseModel):
@@ -126,6 +144,9 @@ class PatchDeploymentInput(BaseModel):
     container: Optional[str] = Field(default=None)
     image: Optional[str] = Field(default=None)
     env_updates: Dict[str, str] = Field(default_factory=dict)
+    env_remove: List[str] = Field(default_factory=list)
+    command: Optional[List[str]] = Field(default=None)
+    args: Optional[List[str]] = Field(default=None)
     limits: Optional[ResourceLimitsSpec] = Field(default=None)
     requests: Optional[ResourceLimitsSpec] = Field(default=None)
     security_context: Optional[SecurityContextSpec] = Field(default=None)
@@ -283,6 +304,54 @@ class PatchRbacRoleInput(BaseModel):
         return _validate_k8s_name(v)
 
 
+class PatchClusterRoleInput(BaseModel):
+    name: str
+    rules: List[RbacRuleSpec] = Field(..., min_length=1)
+
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, v: str) -> str:
+        return _validate_k8s_name(v)
+
+
+class PatchCronJobInput(BaseModel):
+    namespace: str = Field(default="default")
+    name: str
+    suspend: Optional[bool] = Field(default=None)
+    convert_sidecar_to_native_init: Optional[str] = Field(
+        default=None,
+        description="Name of a sidecar container in spec.jobTemplate.spec.template.spec.containers to convert into a native initContainer with restartPolicy=Always",
+    )
+    remove_container: Optional[str] = Field(
+        default=None,
+        description="Name of a blocking sidecar container to remove from CronJob pod template",
+    )
+    active_deadline_seconds: Optional[int] = Field(default=None, ge=10, le=3600)
+
+    @field_validator("namespace", "name")
+    @classmethod
+    def check_idents(cls, v: str) -> str:
+        return _validate_k8s_name(v)
+
+    @field_validator("convert_sidecar_to_native_init", "remove_container")
+    @classmethod
+    def check_opt_container(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            return _validate_k8s_name(v)
+        return v
+
+
+class ClearFinalizersInput(BaseModel):
+    namespace: str = Field(default="default")
+    kind: Literal["ConfigMap", "PersistentVolumeClaim", "Pod", "Service", "Job"]
+    name: str
+
+    @field_validator("namespace", "name")
+    @classmethod
+    def check_idents(cls, v: str) -> str:
+        return _validate_k8s_name(v)
+
+
 class PatchWebhookInput(BaseModel):
     kind: Literal["ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"]
     name: str
@@ -336,6 +405,15 @@ class RestoreSnapshotInput(BaseModel):
         return v
 
 
+_CLUSTER_SCOPED_KINDS = {
+    "ValidatingWebhookConfiguration",
+    "MutatingWebhookConfiguration",
+    "ClusterRole",
+    "ClusterRoleBinding",
+    "Node",
+}
+
+
 class K8sClusterBackend(Protocol):
     """Pluggable Kubernetes API backend (live python-kubernetes client or deterministic simulator)."""
 
@@ -377,17 +455,17 @@ class InMemoryClusterBackend:
     def list_resources(self, namespace: str, kind: str, label_selector: str) -> List[Dict[str, Any]]:
         results = []
         for (ns, k, name), obj in self.resources.items():
-            if k == kind and (ns == namespace or k in {"ValidatingWebhookConfiguration", "MutatingWebhookConfiguration", "Node"}):
-                results.append({"name": name, "namespace": ns, "kind": k, **copy.deepcopy(obj)})
+            if k == kind and (ns == namespace or k in _CLUSTER_SCOPED_KINDS):
+                results.append({"name": name, "namespace": ns, "kind": k, **_clean_manifest(obj)})
         return results
 
     def get_resource(self, namespace: str, kind: str, name: str) -> Dict[str, Any]:
         key = (namespace, kind, name)
-        if key not in self.resources and kind in {"ValidatingWebhookConfiguration", "MutatingWebhookConfiguration", "Node"}:
+        if key not in self.resources and kind in _CLUSTER_SCOPED_KINDS:
             key = ("_cluster", kind, name)
         if key not in self.resources:
             raise KeyError(f"{kind} '{namespace}/{name}' not found")
-        return copy.deepcopy(self.resources[key])
+        return _clean_manifest(self.resources[key])
 
     def get_events(self, namespace: str, involved_object: Optional[str], limit: int) -> List[Dict[str, Any]]:
         filtered = [
@@ -411,10 +489,9 @@ class InMemoryClusterBackend:
         if dry_run and name in self.fail_dry_run_for:
             raise ValueError(f"Server-side dry-run rejected patch for {kind} '{namespace}/{name}'")
         key = (namespace, kind, name)
-        if key not in self.resources and kind in {"ValidatingWebhookConfiguration", "MutatingWebhookConfiguration", "Node"}:
+        if key not in self.resources and kind in _CLUSTER_SCOPED_KINDS:
             key = ("_cluster", kind, name)
         if key not in self.resources:
-            # Allow restoring a previously deleted resource via snapshot
             if not dry_run:
                 self.resources[key] = copy.deepcopy(patch_body)
                 return copy.deepcopy(self.resources[key])
@@ -429,7 +506,7 @@ class InMemoryClusterBackend:
 
     def delete_resource(self, namespace: str, kind: str, name: str) -> Dict[str, Any]:
         key = (namespace, kind, name)
-        if key not in self.resources and kind in {"ValidatingWebhookConfiguration", "MutatingWebhookConfiguration", "Node"}:
+        if key not in self.resources and kind in _CLUSTER_SCOPED_KINDS:
             key = ("_cluster", kind, name)
         if key in self.resources:
             del self.resources[key]
@@ -477,6 +554,181 @@ class KubernetesClientBackend:
     def _to_dict(self, obj: Any) -> Dict[str, Any]:
         return self._api_client.sanitize_for_serialization(obj)
 
+    def proxy_service_get(
+        self,
+        namespace: str,
+        service: str,
+        port: int,
+        path: str,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Query an in-cluster HTTP service (Prometheus/Jaeger/Loki) via K8s API Service Proxy."""
+        clean_path = path.lstrip("/")
+        resource_path = f"/api/v1/namespaces/{namespace}/services/http:{service}:{port}/proxy/{clean_path}"
+        query_params = [(k, str(v)) for k, v in (params or {}).items() if v is not None]
+        raw_resp = self._api_client.call_api(
+            resource_path,
+            "GET",
+            query_params=query_params,
+            auth_settings=["BearerToken"],
+            response_type="str",
+            _preload_content=True,
+            _request_timeout=10,
+        )
+        body = raw_resp[0] if isinstance(raw_resp, tuple) else raw_resp
+        if isinstance(body, bytes):
+            body = body.decode("utf-8", errors="replace")
+        return json.loads(body)
+
+    def _summarize_item(self, kind: str, item: Any) -> Dict[str, Any]:
+        meta = getattr(item, "metadata", None)
+        name = getattr(meta, "name", "")
+        ns = getattr(meta, "namespace", None) or "_cluster"
+        labels = self._to_dict(getattr(meta, "labels", None) or {})
+        base: Dict[str, Any] = {"name": name, "namespace": ns, "kind": kind}
+
+        if kind == "Pod":
+            st = getattr(item, "status", None)
+            cstatuses = getattr(st, "container_statuses", None) or []
+            restarts = sum(int(getattr(c, "restart_count", 0) or 0) for c in cstatuses)
+            ready_cnt = sum(1 for c in cstatuses if getattr(c, "ready", False))
+            reasons = []
+            for c in cstatuses:
+                w = getattr(getattr(c, "state", None), "waiting", None)
+                t = getattr(getattr(c, "last_state", None), "terminated", None)
+                if w and getattr(w, "reason", None):
+                    reasons.append(w.reason)
+                elif t and getattr(t, "reason", None):
+                    reasons.append(t.reason)
+            base.update(
+                {
+                    "phase": getattr(st, "phase", ""),
+                    "ready": f"{ready_cnt}/{len(cstatuses)}",
+                    "restarts": restarts,
+                    "reason": ",".join(reasons) or getattr(st, "reason", "") or "",
+                    "podIP": getattr(st, "pod_ip", None),
+                    "labels": labels,
+                    "deletionTimestamp": str(getattr(meta, "deletion_timestamp", "") or "") or None,
+                    "status": {
+                        "phase": getattr(st, "phase", ""),
+                        "restarts": restarts,
+                        "reason": ",".join(reasons) or getattr(st, "reason", "") or "",
+                    },
+                }
+            )
+            return base
+
+        if kind in {"Deployment", "StatefulSet", "DaemonSet"}:
+            st = self._to_dict(getattr(item, "status", {}) or {})
+            sp = getattr(item, "spec", None)
+            tmpl = getattr(getattr(sp, "template", None), "spec", None)
+            containers = [
+                {"name": c.name, "image": c.image}
+                for c in (getattr(tmpl, "containers", None) or [])
+            ]
+            base.update(
+                {
+                    "generation": getattr(meta, "generation", 1),
+                    "replicas": getattr(sp, "replicas", None),
+                    "readyReplicas": st.get("readyReplicas", 0),
+                    "containers": containers,
+                    "labels": labels,
+                }
+            )
+            return base
+
+        if kind == "Service":
+            sp = self._to_dict(getattr(item, "spec", {}) or {})
+            base.update(
+                {
+                    "clusterIP": sp.get("clusterIP"),
+                    "type": sp.get("type"),
+                    "selector": sp.get("selector"),
+                    "ports": sp.get("ports"),
+                    "internalTrafficPolicy": sp.get("internalTrafficPolicy"),
+                }
+            )
+            return base
+
+        if kind == "Endpoints":
+            base["subsets"] = self._to_dict(getattr(item, "subsets", None) or [])
+            return base
+
+        if kind == "ConfigMap":
+            data = getattr(item, "data", None) or {}
+            base.update(
+                {
+                    "keys": sorted(list(data.keys()))[:25],
+                    "finalizers": list(getattr(meta, "finalizers", None) or []),
+                    "deletionTimestamp": str(getattr(meta, "deletion_timestamp", "") or "") or None,
+                }
+            )
+            return base
+
+        if kind == "NetworkPolicy":
+            base["spec"] = self._to_dict(getattr(item, "spec", {}) or {})
+            return base
+
+        if kind == "PersistentVolumeClaim":
+            base["status"] = self._to_dict(getattr(item, "status", {}) or {})
+            base["spec"] = self._to_dict(getattr(item, "spec", {}) or {})
+            base["finalizers"] = list(getattr(meta, "finalizers", None) or [])
+            return base
+
+        if kind == "CronJob":
+            sp = getattr(item, "spec", None)
+            st = self._to_dict(getattr(item, "status", {}) or {})
+            pod_spec = getattr(getattr(getattr(sp, "job_template", None), "spec", None), "template", None)
+            ps = getattr(pod_spec, "spec", None)
+            base.update(
+                {
+                    "schedule": getattr(sp, "schedule", None),
+                    "suspend": getattr(sp, "suspend", False),
+                    "active_jobs": len(st.get("active") or []),
+                    "containers": [c.name for c in (getattr(ps, "containers", None) or [])],
+                    "init_containers": [c.name for c in (getattr(ps, "init_containers", None) or [])],
+                }
+            )
+            return base
+
+        if kind == "Job":
+            st = self._to_dict(getattr(item, "status", {}) or {})
+            ps = getattr(getattr(getattr(item, "spec", None), "template", None), "spec", None)
+            base.update(
+                {
+                    "active": st.get("active", 0),
+                    "succeeded": st.get("succeeded", 0),
+                    "failed": st.get("failed", 0),
+                    "containers": [c.name for c in (getattr(ps, "containers", None) or [])],
+                }
+            )
+            return base
+
+        if kind in {"ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"}:
+            base["webhooks"] = [
+                {
+                    "name": wh.name,
+                    "failurePolicy": getattr(wh, "failure_policy", None),
+                    "timeoutSeconds": getattr(wh, "timeout_seconds", None),
+                    "rules": self._to_dict(getattr(wh, "rules", None) or [])[:4],
+                    "service": self._to_dict(getattr(getattr(wh, "client_config", None), "service", None)),
+                }
+                for wh in (getattr(item, "webhooks", None) or [])
+            ]
+            return base
+
+        if kind in {"Role", "ClusterRole"}:
+            base["rules"] = self._to_dict(getattr(item, "rules", None) or [])[:8]
+            return base
+
+        if kind in {"RoleBinding", "ClusterRoleBinding"}:
+            base["roleRef"] = self._to_dict(getattr(item, "role_ref", None) or {})
+            base["subjects"] = self._to_dict(getattr(item, "subjects", None) or [])[:6]
+            return base
+
+        base["status"] = self._to_dict(getattr(item, "status", {}) or {})
+        return base
+
     def list_resources(self, namespace: str, kind: str, label_selector: str) -> List[Dict[str, Any]]:
         kw = {"label_selector": label_selector} if label_selector else {}
         if kind == "Pod":
@@ -503,8 +755,22 @@ class KubernetesClientBackend:
             items = self.rbac_v1.list_namespaced_role(namespace, **kw).items
         elif kind == "RoleBinding":
             items = self.rbac_v1.list_namespaced_role_binding(namespace, **kw).items
+        elif kind == "ClusterRole":
+            items = [
+                r for r in self.rbac_v1.list_cluster_role(**kw).items
+                if not str(r.metadata.name).startswith("system:")
+            ]
+        elif kind == "ClusterRoleBinding":
+            items = [
+                r for r in self.rbac_v1.list_cluster_role_binding(**kw).items
+                if not str(r.metadata.name).startswith("system:")
+            ]
+        elif kind == "ServiceAccount":
+            items = self.core_v1.list_namespaced_service_account(namespace, **kw).items
         elif kind == "Job":
             items = self.batch_v1.list_namespaced_job(namespace, **kw).items
+        elif kind == "CronJob":
+            items = self.batch_v1.list_namespaced_cron_job(namespace, **kw).items
         elif kind == "ValidatingWebhookConfiguration":
             items = self.admission_v1.list_validating_webhook_configuration(**kw).items
         elif kind == "MutatingWebhookConfiguration":
@@ -513,19 +779,7 @@ class KubernetesClientBackend:
             items = self.core_v1.list_node(**kw).items
         else:
             raise ValueError(f"Unsupported resource kind: {kind}")
-        return [
-            {
-                "name": item.metadata.name,
-                "namespace": getattr(item.metadata, "namespace", None) or "_cluster",
-                "kind": kind,
-                "labels": self._to_dict(getattr(item.metadata, "labels", {}) or {}) if kind in {"Pod", "Deployment", "StatefulSet", "Service"} else None,
-                "status": self._to_dict(getattr(item, "status", {})),
-                "spec": self._to_dict(getattr(item, "spec", {})) if kind in {"Service", "NetworkPolicy", "PersistentVolumeClaim"} else {},
-                "subsets": self._to_dict(getattr(item, "subsets", [])) if kind == "Endpoints" else None,
-                "webhooks": self._to_dict(getattr(item, "webhooks", [])) if "WebhookConfiguration" in kind else None,
-            }
-            for item in items
-        ]
+        return [self._summarize_item(kind, item) for item in items]
 
     def get_resource(self, namespace: str, kind: str, name: str) -> Dict[str, Any]:
         if kind == "Pod":
@@ -534,6 +788,8 @@ class KubernetesClientBackend:
             obj = self.apps_v1.read_namespaced_deployment(name, namespace)
         elif kind == "StatefulSet":
             obj = self.apps_v1.read_namespaced_stateful_set(name, namespace)
+        elif kind == "DaemonSet":
+            obj = self.apps_v1.read_namespaced_daemon_set(name, namespace)
         elif kind == "Service":
             obj = self.core_v1.read_namespaced_service(name, namespace)
         elif kind == "ConfigMap":
@@ -550,8 +806,16 @@ class KubernetesClientBackend:
             obj = self.rbac_v1.read_namespaced_role(name, namespace)
         elif kind == "RoleBinding":
             obj = self.rbac_v1.read_namespaced_role_binding(name, namespace)
+        elif kind == "ClusterRole":
+            obj = self.rbac_v1.read_cluster_role(name)
+        elif kind == "ClusterRoleBinding":
+            obj = self.rbac_v1.read_cluster_role_binding(name)
+        elif kind == "ServiceAccount":
+            obj = self.core_v1.read_namespaced_service_account(name, namespace)
         elif kind == "Job":
             obj = self.batch_v1.read_namespaced_job(name, namespace)
+        elif kind == "CronJob":
+            obj = self.batch_v1.read_namespaced_cron_job(name, namespace)
         elif kind == "ValidatingWebhookConfiguration":
             obj = self.admission_v1.read_validating_webhook_configuration(name)
         elif kind == "MutatingWebhookConfiguration":
@@ -560,7 +824,7 @@ class KubernetesClientBackend:
             obj = self.core_v1.read_node(name)
         else:
             raise ValueError(f"Unsupported resource kind: {kind}")
-        return self._to_dict(obj)
+        return _clean_manifest(self._to_dict(obj))
 
     def get_events(self, namespace: str, involved_object: Optional[str], limit: int) -> List[Dict[str, Any]]:
         kw: Dict[str, Any] = {"limit": limit}
@@ -604,15 +868,23 @@ class KubernetesClientBackend:
             obj = self.net_v1.patch_namespaced_ingress(name, namespace, patch_body, **kw)
         elif kind == "PersistentVolumeClaim":
             obj = self.core_v1.patch_namespaced_persistent_volume_claim(name, namespace, patch_body, **kw)
+        elif kind == "Pod":
+            obj = self.core_v1.patch_namespaced_pod(name, namespace, patch_body, **kw)
+        elif kind == "Job":
+            obj = self.batch_v1.patch_namespaced_job(name, namespace, patch_body, **kw)
+        elif kind == "CronJob":
+            obj = self.batch_v1.patch_namespaced_cron_job(name, namespace, patch_body, **kw)
         elif kind == "Role":
             obj = self.rbac_v1.patch_namespaced_role(name, namespace, patch_body, **kw)
+        elif kind == "ClusterRole":
+            obj = self.rbac_v1.patch_cluster_role(name, patch_body, **kw)
         elif kind == "ValidatingWebhookConfiguration":
             obj = self.admission_v1.patch_validating_webhook_configuration(name, patch_body, **kw)
         elif kind == "MutatingWebhookConfiguration":
             obj = self.admission_v1.patch_mutating_webhook_configuration(name, patch_body, **kw)
         else:
             raise ValueError(f"Unsupported patch kind: {kind}")
-        return self._to_dict(obj)
+        return _clean_manifest(self._to_dict(obj))
 
     def delete_resource(self, namespace: str, kind: str, name: str) -> Dict[str, Any]:
         if kind == "Pod":
@@ -634,7 +906,7 @@ class KubernetesClientBackend:
 class LiveK8sAdapter:
     """Zero-shell typed Kubernetes adapter with server-side dry-run and automatic rollback snapshots."""
 
-    def __init__(self, backend: K8sClusterBackend, max_log_chars: int = 2400) -> None:
+    def __init__(self, backend: K8sClusterBackend, max_log_chars: int = 3600) -> None:
         self.backend = backend
         self.max_log_chars = max_log_chars
         self.snapshots: Dict[str, Dict[str, Any]] = {}
@@ -644,7 +916,7 @@ class LiveK8sAdapter:
     def list_resources(self, args: ListResourcesInput) -> Dict[str, Any]:
         self.calls.append(("k8s.list_resources", args.model_dump()))
         items = self.backend.list_resources(args.namespace, args.kind, args.label_selector)
-        return {"namespace": args.namespace, "kind": args.kind, "count": len(items), "items": items[:30]}
+        return {"namespace": args.namespace, "kind": args.kind, "count": len(items), "items": items[:40]}
 
     def describe_resource(self, args: DescribeResourceInput) -> Dict[str, Any]:
         self.calls.append(("k8s.describe_resource", args.model_dump()))
@@ -694,16 +966,44 @@ class LiveK8sAdapter:
         limits: Optional[ResourceLimitsSpec],
         requests: Optional[ResourceLimitsSpec],
         security_context: Optional[SecurityContextSpec],
+        env_remove: Optional[List[str]] = None,
+        command: Optional[List[str]] = None,
+        args_list: Optional[List[str]] = None,
+        current_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         patch_body: Dict[str, Any] = {"spec": {}}
         if replicas is not None:
             patch_body["spec"]["replicas"] = replicas
 
         container_patch: Dict[str, Any] = {}
+        target_container = container or default_container
         if image is not None:
             container_patch["image"] = image
-        if env_updates:
+        if command is not None:
+            container_patch["command"] = list(command)
+        if args_list is not None:
+            container_patch["args"] = list(args_list)
+
+        if env_remove and current_manifest is not None:
+            containers = (
+                (current_manifest.get("spec") or {})
+                .get("template", {})
+                .get("spec", {})
+                .get("containers", [])
+            )
+            existing_env: List[Dict[str, Any]] = []
+            for c in containers:
+                if c.get("name") == target_container or len(containers) == 1:
+                    target_container = c.get("name", target_container)
+                    existing_env = [e for e in (c.get("env") or []) if e.get("name") not in set(env_remove)]
+                    break
+            for k, v in env_updates.items():
+                existing_env = [e for e in existing_env if e.get("name") != k]
+                existing_env.append({"name": k, "value": v})
+            container_patch["env"] = existing_env
+        elif env_updates:
             container_patch["env"] = [{"name": k, "value": v} for k, v in env_updates.items()]
+
         if limits or requests:
             resources: Dict[str, Any] = {}
             if limits:
@@ -725,12 +1025,13 @@ class LiveK8sAdapter:
                 container_patch["securityContext"] = sc
 
         if container_patch:
-            container_patch["name"] = container or default_container
+            container_patch["name"] = target_container
             patch_body["spec"]["template"] = {"spec": {"containers": [container_patch]}}
         return patch_body
 
     def patch_deployment(self, args: PatchDeploymentInput) -> Dict[str, Any]:
         self.calls.append(("k8s.patch_deployment", args.model_dump()))
+        current = self.backend.get_resource(args.namespace, "Deployment", args.deployment)
         patch_body = self._build_workload_patch(
             args.deployment,
             args.replicas,
@@ -740,6 +1041,10 @@ class LiveK8sAdapter:
             args.limits,
             args.requests,
             args.security_context,
+            env_remove=args.env_remove,
+            command=args.command,
+            args_list=args.args,
+            current_manifest=current,
         )
         self.backend.patch_resource(args.namespace, "Deployment", args.deployment, patch_body, dry_run=True)
         snap_id = self._capture_snapshot(args.namespace, "Deployment", args.deployment)
@@ -908,6 +1213,86 @@ class LiveK8sAdapter:
         return {
             "status": "patched",
             "kind": "Role",
+            "namespace": args.namespace,
+            "name": args.name,
+            "snapshot_id": snap_id,
+        }
+
+    def patch_cluster_role(self, args: PatchClusterRoleInput) -> Dict[str, Any]:
+        self.calls.append(("k8s.patch_cluster_role", args.model_dump()))
+        patch_body = {
+            "rules": [
+                {"apiGroups": r.api_groups, "resources": r.resources, "verbs": r.verbs}
+                for r in args.rules
+            ]
+        }
+        self.backend.patch_resource("_cluster", "ClusterRole", args.name, patch_body, dry_run=True)
+        snap_id = self._capture_snapshot("_cluster", "ClusterRole", args.name)
+        self.backend.patch_resource("_cluster", "ClusterRole", args.name, patch_body, dry_run=False)
+        return {
+            "status": "patched",
+            "kind": "ClusterRole",
+            "name": args.name,
+            "snapshot_id": snap_id,
+        }
+
+    def patch_cronjob(self, args: PatchCronJobInput) -> Dict[str, Any]:
+        self.calls.append(("k8s.patch_cronjob", args.model_dump()))
+        current = self.backend.get_resource(args.namespace, "CronJob", args.name)
+        spec_patch: Dict[str, Any] = {}
+        if args.suspend is not None:
+            spec_patch["suspend"] = args.suspend
+
+        pod_spec = copy.deepcopy(
+            ((current.get("spec") or {}).get("jobTemplate") or {})
+            .get("spec", {})
+            .get("template", {})
+            .get("spec", {})
+        )
+        containers = list(pod_spec.get("containers") or [])
+        init_containers = list(pod_spec.get("initContainers") or [])
+
+        if args.convert_sidecar_to_native_init:
+            moved = [c for c in containers if c.get("name") == args.convert_sidecar_to_native_init]
+            containers = [c for c in containers if c.get("name") != args.convert_sidecar_to_native_init]
+            for sc in moved:
+                sc_copy = copy.deepcopy(sc)
+                sc_copy["restartPolicy"] = "Always"
+                init_containers.append(sc_copy)
+            pod_spec["containers"] = containers
+            pod_spec["initContainers"] = init_containers
+        elif args.remove_container:
+            pod_spec["containers"] = [c for c in containers if c.get("name") != args.remove_container]
+
+        job_spec_patch: Dict[str, Any] = {}
+        if args.active_deadline_seconds is not None:
+            job_spec_patch["activeDeadlineSeconds"] = args.active_deadline_seconds
+        if args.convert_sidecar_to_native_init or args.remove_container:
+            job_spec_patch["template"] = {"spec": pod_spec}
+        if job_spec_patch:
+            spec_patch["jobTemplate"] = {"spec": job_spec_patch}
+
+        patch_body = {"spec": spec_patch}
+        self.backend.patch_resource(args.namespace, "CronJob", args.name, patch_body, dry_run=True)
+        snap_id = self._capture_snapshot(args.namespace, "CronJob", args.name)
+        self.backend.patch_resource(args.namespace, "CronJob", args.name, patch_body, dry_run=False)
+        return {
+            "status": "patched",
+            "kind": "CronJob",
+            "namespace": args.namespace,
+            "name": args.name,
+            "snapshot_id": snap_id,
+        }
+
+    def clear_finalizers(self, args: ClearFinalizersInput) -> Dict[str, Any]:
+        self.calls.append(("k8s.clear_finalizers", args.model_dump()))
+        patch_body = {"metadata": {"finalizers": []}}
+        self.backend.patch_resource(args.namespace, args.kind, args.name, patch_body, dry_run=True)
+        snap_id = self._capture_snapshot(args.namespace, args.kind, args.name)
+        self.backend.patch_resource(args.namespace, args.kind, args.name, patch_body, dry_run=False)
+        return {
+            "status": "finalizers_cleared",
+            "kind": args.kind,
             "namespace": args.namespace,
             "name": args.name,
             "snapshot_id": snap_id,

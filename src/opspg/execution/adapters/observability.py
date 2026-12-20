@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 import httpx
 from pydantic import BaseModel, Field
 
@@ -35,8 +35,11 @@ class LokiQueryInput(BaseModel):
     since_minutes: int = Field(default=15, ge=1, le=240)
 
 
+K8sProxyFn = Callable[[str, str, int, str, Optional[Dict[str, Any]]], Dict[str, Any]]
+
+
 class ObservabilityAdapter:
-    """Typed read-only Prometheus, Jaeger, and Loki client with bounded response trimming."""
+    """Typed read-only Prometheus, Jaeger, and Loki client (direct HTTP or K8s API Service Proxy)."""
 
     def __init__(
         self,
@@ -44,6 +47,11 @@ class ObservabilityAdapter:
         jaeger_url: str = "http://localhost:16686",
         loki_url: str = "http://localhost:3100",
         http_client: Optional[httpx.Client] = None,
+        k8s_proxy_fn: Optional[K8sProxyFn] = None,
+        observe_namespace: str = "observe",
+        prometheus_service: tuple[str, int] = ("prometheus-server", 80),
+        jaeger_service: tuple[str, int] = ("jaeger-backend", 16686),
+        loki_service: tuple[str, int] = ("loki", 3100),
         max_series: int = 20,
         max_log_lines: int = 50,
     ) -> None:
@@ -51,18 +59,35 @@ class ObservabilityAdapter:
         self.jaeger_url = jaeger_url.rstrip("/")
         self.loki_url = loki_url.rstrip("/")
         self._client = http_client or httpx.Client(timeout=10.0)
+        self._k8s_proxy_fn = k8s_proxy_fn
+        self.observe_namespace = observe_namespace
+        self.prometheus_service = prometheus_service
+        self.jaeger_service = jaeger_service
+        self.loki_service = loki_service
         self.max_series = max_series
         self.max_log_lines = max_log_lines
         self.calls: List[tuple[str, Dict[str, Any]]] = []
+
+    def _get_json(
+        self,
+        direct_url: str,
+        service_ref: tuple[str, int],
+        path: str,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        if self._k8s_proxy_fn is not None:
+            svc_name, svc_port = service_ref
+            return self._k8s_proxy_fn(self.observe_namespace, svc_name, svc_port, path, params)
+        resp = self._client.get(f"{direct_url}/{path.lstrip('/')}", params=params)
+        resp.raise_for_status()
+        return resp.json()
 
     def prom_query(self, args: PromQueryInput) -> Dict[str, Any]:
         self.calls.append(("obs.prom_query", args.model_dump()))
         params: Dict[str, Any] = {"query": args.query}
         if args.time:
             params["time"] = args.time
-        resp = self._client.get(f"{self.prometheus_url}/api/v1/query", params=params)
-        resp.raise_for_status()
-        payload = resp.json()
+        payload = self._get_json(self.prometheus_url, self.prometheus_service, "api/v1/query", params)
         results = payload.get("data", {}).get("result", [])
         return {
             "status": payload.get("status", "unknown"),
@@ -79,9 +104,7 @@ class ObservabilityAdapter:
             "end": args.end,
             "step": args.step,
         }
-        resp = self._client.get(f"{self.prometheus_url}/api/v1/query_range", params=params)
-        resp.raise_for_status()
-        payload = resp.json()
+        payload = self._get_json(self.prometheus_url, self.prometheus_service, "api/v1/query_range", params)
         results = payload.get("data", {}).get("result", [])
         trimmed = []
         for series in results[: self.max_series]:
@@ -96,9 +119,8 @@ class ObservabilityAdapter:
 
     def jaeger_services(self, args: JaegerServicesInput) -> Dict[str, Any]:
         self.calls.append(("obs.jaeger_services", args.model_dump()))
-        resp = self._client.get(f"{self.jaeger_url}/api/services")
-        resp.raise_for_status()
-        services = resp.json().get("data", [])
+        payload = self._get_json(self.jaeger_url, self.jaeger_service, "api/services")
+        services = payload.get("data", [])
         return {"count": len(services), "services": services[:50]}
 
     def jaeger_traces(self, args: JaegerTracesInput) -> Dict[str, Any]:
@@ -112,9 +134,8 @@ class ObservabilityAdapter:
             params["minDuration"] = args.min_duration
         if args.only_errors:
             params["tags"] = '{"error":"true"}'
-        resp = self._client.get(f"{self.jaeger_url}/api/traces", params=params)
-        resp.raise_for_status()
-        raw_traces = resp.json().get("data", [])
+        payload = self._get_json(self.jaeger_url, self.jaeger_service, "api/traces", params)
+        raw_traces = payload.get("data", [])
         summarized = []
         for tr in raw_traces[: args.limit]:
             spans = tr.get("spans", [])
@@ -122,7 +143,11 @@ class ObservabilityAdapter:
                 {
                     "operation": sp.get("operationName"),
                     "duration_us": sp.get("duration"),
-                    "tags": {t["key"]: t["value"] for t in sp.get("tags", []) if t.get("key") in {"error", "http.status_code", "otel.status_code", "otel.status_description"}},
+                    "tags": {
+                        t["key"]: t["value"]
+                        for t in sp.get("tags", [])
+                        if t.get("key") in {"error", "http.status_code", "otel.status_code", "otel.status_description"}
+                    },
                 }
                 for sp in spans
                 if any(
@@ -146,9 +171,8 @@ class ObservabilityAdapter:
             "query": args.logql,
             "limit": min(args.limit, self.max_log_lines),
         }
-        resp = self._client.get(f"{self.loki_url}/loki/api/v1/query_range", params=params)
-        resp.raise_for_status()
-        streams = resp.json().get("data", {}).get("result", [])
+        payload = self._get_json(self.loki_url, self.loki_service, "loki/api/v1/query_range", params)
+        streams = payload.get("data", {}).get("result", [])
         lines: List[Dict[str, Any]] = []
         for stream in streams:
             labels = stream.get("stream", {})

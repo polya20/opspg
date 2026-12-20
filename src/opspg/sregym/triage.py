@@ -18,6 +18,9 @@ class TriageDigest(BaseModel):
     network_policies: List[str] = Field(default_factory=list)
     network_policy_specs: List[Dict[str, Any]] = Field(default_factory=list)
     admission_webhooks: List[Dict[str, Any]] = Field(default_factory=list)
+    cronjobs_and_jobs: List[Dict[str, Any]] = Field(default_factory=list)
+    terminating_or_finalizer_resources: List[Dict[str, Any]] = Field(default_factory=list)
+    recently_mutated_deployments: List[Dict[str, Any]] = Field(default_factory=list)
     derived_telemetry: Dict[str, Any] = Field(default_factory=dict)
     estimated_tokens: int = 0
 
@@ -26,11 +29,12 @@ class DeterministicTriageCollector:
     """Zero-LLM pre-flight cluster triage collector.
 
     Gathers high-signal Kubernetes anomalies (unhealthy pods + logs, Warning events,
-    Services with zero ready endpoints, Pending PVCs, NetworkPolicies, and Admission Webhooks)
-    in a single deterministic pass (0 LLM calls, <= 1,200 tokens).
+    Services with zero ready endpoints, Pending PVCs, NetworkPolicy specs, Admission
+    Webhooks, stuck CronJobs/Jobs, terminating ConfigMaps with finalizers, and
+    Deployments with generation > 1) in a single deterministic pass (0 LLM calls).
     """
 
-    def __init__(self, registry: AdapterRegistry, max_digest_tokens: int = 1200) -> None:
+    def __init__(self, registry: AdapterRegistry, max_digest_tokens: int = 1800) -> None:
         self.registry = registry
         self.max_digest_tokens = max_digest_tokens
 
@@ -51,9 +55,9 @@ class DeterministicTriageCollector:
         crash_loop_detected = False
         for pod in pods_resp.get("items", []):
             status = pod.get("status") or {}
-            phase = str(status.get("phase", "Running"))
-            restarts = int(status.get("restarts", 0) or 0)
-            reason = str(status.get("reason", ""))
+            phase = str(pod.get("phase") or status.get("phase", "Running"))
+            restarts = int(pod.get("restarts") or status.get("restarts", 0) or 0)
+            reason = str(pod.get("reason") or status.get("reason", ""))
             container_statuses = status.get("containerStatuses") or []
             for cs in container_statuses:
                 restarts = max(restarts, int(cs.get("restartCount", 0) or 0))
@@ -69,9 +73,20 @@ class DeterministicTriageCollector:
             if "CrashLoopBackOff" in reason:
                 crash_loop_detected = True
 
-            if phase != "Running" or restarts > 0 or reason in {"OOMKilled", "CrashLoopBackOff", "ImagePullBackOff", "CreateContainerConfigError"}:
+            if (
+                phase != "Running"
+                or restarts > 0
+                or pod.get("deletionTimestamp")
+                or reason in {"OOMKilled", "CrashLoopBackOff", "ImagePullBackOff", "CreateContainerConfigError"}
+            ):
                 digest.unhealthy_pods.append(
-                    {"name": pod.get("name"), "phase": phase, "restarts": restarts, "reason": reason}
+                    {
+                        "name": pod.get("name"),
+                        "phase": phase,
+                        "restarts": restarts,
+                        "reason": reason,
+                        "labels": pod.get("labels"),
+                    }
                 )
                 if len(digest.pod_error_logs) < 3 and pod.get("name"):
                     log_resp = self._safe_call(
@@ -100,7 +115,7 @@ class DeterministicTriageCollector:
                     crash_loop_detected = True
         digest.warning_events = digest.warning_events[:10]
 
-        # 3. Services with empty Endpoints (selector / targetPort mismatch)
+        # 3. Services with empty Endpoints
         eps_resp = self._safe_call("k8s.list_resources", {"namespace": namespace, "kind": "Endpoints"})
         for ep in eps_resp.get("items", []):
             subsets = ep.get("subsets") or []
@@ -115,7 +130,7 @@ class DeterministicTriageCollector:
             if phase != "Bound" and pvc.get("name"):
                 digest.pending_pvcs.append(str(pvc["name"]))
 
-        # 5. Active NetworkPolicies (include compact specs for immediate diagnosis)
+        # 5. Active NetworkPolicies with specs
         np_resp = self._safe_call("k8s.list_resources", {"namespace": namespace, "kind": "NetworkPolicy"})
         digest.network_policies = [str(n["name"]) for n in np_resp.get("items", []) if n.get("name")][:10]
         digest.network_policy_specs = [
@@ -124,7 +139,7 @@ class DeterministicTriageCollector:
             if n.get("name")
         ]
 
-        # 6. Active Mutating/Validating Admission Webhooks (high-value SREGym control-plane signal)
+        # 6. Active Mutating/Validating Admission Webhooks (including rules & service target)
         for kind in ("MutatingWebhookConfiguration", "ValidatingWebhookConfiguration"):
             wh_resp = self._safe_call("k8s.list_resources", {"namespace": namespace, "kind": kind})
             for item in wh_resp.get("items", []):
@@ -136,9 +151,47 @@ class DeterministicTriageCollector:
                             "webhook_name": wh.get("name"),
                             "failure_policy": wh.get("failurePolicy"),
                             "timeout_seconds": wh.get("timeoutSeconds"),
+                            "rules": (wh.get("rules") or [])[:2],
+                            "service": wh.get("service"),
                         }
                     )
         digest.admission_webhooks = digest.admission_webhooks[:8]
+
+        # 7. CronJobs and non-succeeded Jobs (catches sidecar-blocked Jobs immediately)
+        cj_resp = self._safe_call("k8s.list_resources", {"namespace": namespace, "kind": "CronJob"})
+        for cj in cj_resp.get("items", [])[:6]:
+            digest.cronjobs_and_jobs.append({"kind": "CronJob", **cj})
+        job_resp = self._safe_call("k8s.list_resources", {"namespace": namespace, "kind": "Job"})
+        for jb in job_resp.get("items", [])[:8]:
+            if jb.get("active") or jb.get("failed"):
+                digest.cronjobs_and_jobs.append({"kind": "Job", **jb})
+
+        # 8. ConfigMaps stuck terminating or carrying finalizers (catches finalizer deadlocks)
+        cm_resp = self._safe_call("k8s.list_resources", {"namespace": namespace, "kind": "ConfigMap"})
+        for cm in cm_resp.get("items", []):
+            if cm.get("deletionTimestamp") or cm.get("finalizers"):
+                digest.terminating_or_finalizer_resources.append(
+                    {
+                        "kind": "ConfigMap",
+                        "name": cm.get("name"),
+                        "finalizers": cm.get("finalizers"),
+                        "deletionTimestamp": cm.get("deletionTimestamp"),
+                    }
+                )
+
+        # 9. Recently mutated Deployments (generation > 1)
+        dep_resp = self._safe_call("k8s.list_resources", {"namespace": namespace, "kind": "Deployment"})
+        for dep in dep_resp.get("items", []):
+            gen = int(dep.get("generation") or 1)
+            if gen > 1:
+                digest.recently_mutated_deployments.append(
+                    {
+                        "name": dep.get("name"),
+                        "generation": gen,
+                        "replicas": dep.get("replicas"),
+                        "readyReplicas": dep.get("readyReplicas"),
+                    }
+                )
 
         digest.derived_telemetry = {
             "oom_killed": oom_detected,
@@ -148,6 +201,9 @@ class DeterministicTriageCollector:
             "pending_pvc_count": len(digest.pending_pvcs),
             "network_policy_count": len(digest.network_policies),
             "admission_webhook_count": len(digest.admission_webhooks),
+            "cronjob_job_anomaly_count": len(digest.cronjobs_and_jobs),
+            "finalizer_stuck_count": len(digest.terminating_or_finalizer_resources),
+            "mutated_deployment_count": len(digest.recently_mutated_deployments),
         }
 
         serialized = json.dumps(digest.model_dump(exclude={"estimated_tokens"}), separators=(",", ":"))

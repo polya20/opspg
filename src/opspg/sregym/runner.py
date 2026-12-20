@@ -80,8 +80,10 @@ class SREGymAgent:
         max_mutations: int = 2,
         max_exploration_steps: int = 8,
         max_exploration_tokens: int = 12000,
+        max_observation_chars: int = 10000,
         auto_sign_mutations: bool = True,
         enable_preflight_triage: bool = True,
+        deadline_monotonic: Optional[float] = None,
     ) -> None:
         self.store = store
         self.registry = registry
@@ -100,7 +102,9 @@ class SREGymAgent:
             enable_exploration=True,
             max_exploration_steps=max_exploration_steps,
             max_exploration_tokens=max_exploration_tokens,
+            max_observation_chars=max_observation_chars,
             auto_sign_exploration=auto_sign_mutations,
+            deadline_monotonic=deadline_monotonic,
         )
 
     def run_incident(
@@ -127,6 +131,9 @@ class SREGymAgent:
                 or digest.pending_pvcs
                 or digest.admission_webhooks
                 or digest.network_policies
+                or digest.cronjobs_and_jobs
+                or digest.terminating_or_finalizer_resources
+                or digest.recently_mutated_deployments
             ):
                 initial_observations.append(
                     {"step": 0, "handler": "opspg.preflight_triage", "output": digest.model_dump()}

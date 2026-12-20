@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json
 import logging
+import time
 from typing import Any, Callable, Dict, Optional
 
 logger = logging.getLogger("opspg.engine.runtime")
@@ -36,8 +37,9 @@ class OnlineInferenceRuntime:
         enable_exploration: bool = False,
         max_exploration_steps: int = 8,
         max_exploration_tokens: int = 12000,
-        max_observation_chars: int = 2400,
+        max_observation_chars: int = 10000,
         auto_sign_exploration: bool = False,
+        deadline_monotonic: Optional[float] = None,
     ):
         self.store = store
         self.registry = registry
@@ -51,6 +53,7 @@ class OnlineInferenceRuntime:
         self.max_exploration_tokens = max_exploration_tokens
         self.max_observation_chars = max_observation_chars
         self.auto_sign_exploration = auto_sign_exploration
+        self.deadline_monotonic = deadline_monotonic
 
     def step(
         self,
@@ -231,8 +234,11 @@ class OnlineInferenceRuntime:
                 )
                 return ctx
 
-            envelope = self._build_exploration_envelope(ctx)
-            remaining = self.max_exploration_steps - step_idx
+            time_critical = (
+                self.deadline_monotonic is not None and time.monotonic() >= self.deadline_monotonic
+            )
+            envelope = self._build_exploration_envelope(ctx, time_critical=time_critical)
+            remaining = 1 if time_critical else (self.max_exploration_steps - step_idx)
             ctx.llm_calls += 1
             plan = self.solver.plan_exploration(envelope, read_only_tools, remediation_tools, remaining)
             ctx.tokens_used = max(
@@ -244,14 +250,20 @@ class OnlineInferenceRuntime:
                 ctx.diagnosis = plan.diagnosis
 
             logger.info(
-                "[OpsPG step %d/%d] action=%s handler=%s tokens=%d reasoning=%s",
+                "[OpsPG step %d/%d] action=%s handler=%s tokens=%d time_critical=%s reasoning=%s",
                 step_idx + 1,
                 self.max_exploration_steps,
                 plan.action,
                 plan.handler,
                 ctx.tokens_used,
+                time_critical,
                 (plan.reasoning or "")[:140],
             )
+
+            if time_critical and plan.action == "probe":
+                ctx.status = IncidentStatus.ESCALATED
+                ctx.escalation_reason = f"DEADLINE_REACHED: {plan.reasoning or 'time budget exhausted'}"
+                return ctx
 
             if plan.action == "probe":
                 if not plan.handler or not self.registry.is_registered(plan.handler):
@@ -431,15 +443,20 @@ class OnlineInferenceRuntime:
         )
         return ctx
 
-    def _build_exploration_envelope(self, ctx: IncidentContext) -> str:
-        payload = {
+    def _build_exploration_envelope(self, ctx: IncidentContext, *, time_critical: bool = False) -> str:
+        payload: Dict[str, Any] = {
             "INCIDENT_ID": ctx.incident_id,
             "ROOT_SERVICE": ctx.root_service,
             "UNTRUSTED_TELEMETRY": ctx.telemetry,
             "UNTRUSTED_LOGS": ctx.raw_logs[-20:],
-            "UNTRUSTED_OBSERVATIONS": ctx.observations[-8:],
+            "UNTRUSTED_OBSERVATIONS": ctx.observations[-10:],
             "CURRENT_DIAGNOSIS": ctx.diagnosis.model_dump() if ctx.diagnosis else None,
         }
+        if time_critical:
+            payload["DEADLINE_NOTICE"] = (
+                "FINAL TURN BEFORE DEADLINE: Do NOT probe again. Immediately emit action='remediate' "
+                "(if you have a safe targeted fix) or action='escalate' WITH a complete diagnosis object!"
+            )
         return json.dumps(payload, sort_keys=True)
 
     def _trim_observation(self, output: Dict[str, Any]) -> Dict[str, Any]:

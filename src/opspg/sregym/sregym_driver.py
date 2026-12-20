@@ -175,7 +175,7 @@ def run_conductor_session(
     backend = cluster_backend or KubernetesClientBackend(kubeconfig=os.environ.get("KUBECONFIG"))
     live_k8s = LiveK8sAdapter(backend=backend)
 
-    # Only register local Prometheus/Jaeger/Loki HTTP adapters if reachable (or injected in tests)
+    # Prefer in-cluster Prometheus/Jaeger/Loki via K8s API Service Proxy (no port-forwarding needed)
     obs: Optional[ObservabilityAdapter] = None
     if obs_http_client is not None:
         obs = ObservabilityAdapter(
@@ -184,7 +184,16 @@ def run_conductor_session(
             loki_url=os.environ.get("LOKI_URL", "http://localhost:3100"),
             http_client=obs_http_client,
         )
-    else:
+    elif hasattr(backend, "proxy_service_get"):
+        proxy_fn = getattr(backend, "proxy_service_get")
+        try:
+            proxy_fn("observe", "prometheus-server", 80, "api/v1/query", {"query": "up"})
+            obs = ObservabilityAdapter(k8s_proxy_fn=proxy_fn, observe_namespace="observe")
+            logger.info("Connected ObservabilityAdapter via Kubernetes API Service Proxy (namespace=observe)")
+        except Exception as exc:
+            logger.info("Kubernetes observe proxy check skipped (%s); checking localhost ports", exc)
+
+    if obs is None and obs_http_client is None:
         prom_url = os.environ.get("PROMETHEUS_URL", "http://localhost:9090")
         jaeger_url = os.environ.get("JAEGER_URL", "http://localhost:16686")
         loki_url = os.environ.get("LOKI_URL", "http://localhost:3100")
@@ -225,6 +234,11 @@ def run_conductor_session(
                 max_tokens=1200,
             )
 
+    remaining_s = status_info.get("agent_remaining_seconds")
+    deadline_mono: Optional[float] = None
+    if isinstance(remaining_s, (int, float)) and remaining_s > 60:
+        deadline_mono = time.monotonic() + max(45.0, min(float(remaining_s) - 45.0, 235.0))
+
     agent = SREGymAgent(
         store=store,
         registry=registry,
@@ -233,8 +247,10 @@ def run_conductor_session(
         max_mutations=3,
         max_exploration_steps=max_exploration_steps,
         max_exploration_tokens=max_exploration_tokens,
+        max_observation_chars=10000,
         auto_sign_mutations=True,
         enable_preflight_triage=True,
+        deadline_monotonic=deadline_mono,
     )
 
     spec = SREGymIncidentSpec(

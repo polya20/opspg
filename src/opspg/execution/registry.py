@@ -11,13 +11,16 @@ from opspg.execution.adapters.k8s import (
     RollbackRateLimitInput,
 )
 from opspg.execution.adapters.k8s_live import (
+    ClearFinalizersInput,
     DeletePodInput,
     DescribeResourceInput,
     GetEventsInput,
     GetPodLogsInput,
     ListResourcesInput,
     LiveK8sAdapter,
+    PatchClusterRoleInput,
     PatchConfigMapInput,
+    PatchCronJobInput,
     PatchDeploymentInput,
     PatchIngressInput,
     PatchNetworkPolicyInput,
@@ -106,7 +109,10 @@ class AdapterRegistry:
         self.register("k8s.patch_network_policy", PatchNetworkPolicyInput, adapter.patch_network_policy, read_only=False, description="Dry-run validated typed patch or safe deletion for a NetworkPolicy")
         self.register("k8s.patch_ingress", PatchIngressInput, adapter.patch_ingress, read_only=False, description="Dry-run validated typed patch for an Ingress backend or annotations")
         self.register("k8s.patch_pvc", PatchPvcInput, adapter.patch_pvc, read_only=False, description="Dry-run validated typed patch for a PersistentVolumeClaim storage request or class")
-        self.register("k8s.patch_rbac_role", PatchRbacRoleInput, adapter.patch_rbac_role, read_only=False, description="Least-privilege typed patch for an RBAC Role (wildcards blocked by PolicyEngine)")
+        self.register("k8s.patch_rbac_role", PatchRbacRoleInput, adapter.patch_rbac_role, read_only=False, description="Least-privilege typed patch for a namespaced RBAC Role (wildcards blocked)")
+        self.register("k8s.patch_cluster_role", PatchClusterRoleInput, adapter.patch_cluster_role, read_only=False, description="Least-privilege typed patch for a ClusterRole (wildcards blocked)")
+        self.register("k8s.patch_cronjob", PatchCronJobInput, adapter.patch_cronjob, read_only=False, description="Typed patch for a CronJob (convert blocking sidecar to native initContainer, remove container, suspend, or set activeDeadlineSeconds)")
+        self.register("k8s.clear_finalizers", ClearFinalizersInput, adapter.clear_finalizers, read_only=False, description="Safely clear stuck metadata.finalizers on a terminating ConfigMap, PVC, Pod, Service, or Job")
         self.register("k8s.patch_webhook", PatchWebhookInput, adapter.patch_webhook, read_only=False, description="Dry-run validated typed patch or removal of a failing Admission Webhook")
         self.register("k8s.rollout_restart", RolloutRestartInput, adapter.rollout_restart, read_only=False, description="Trigger a Deployment rollout restart")
         self.register("k8s.delete_pod", DeletePodInput, adapter.delete_pod, read_only=False, description="Delete a wedged or CrashLoop pod")

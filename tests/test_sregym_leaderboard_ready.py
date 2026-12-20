@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 import httpx
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from opspg.engine.runtime import CircuitBreakerTrippedError, OnlineInferenceRuntime
 from opspg.engine.solver import StubSolverClient
 from opspg.execution.adapters.k8s_live import InMemoryClusterBackend, LiveK8sAdapter
+from opspg.execution.adapters.observability import ObservabilityAdapter
 from opspg.execution.policy import PolicyEngine, PolicyViolationError
 from opspg.execution.registry import AdapterRegistry
 from opspg.ingestion.bootstrap import load_baseline_graph
@@ -469,3 +471,162 @@ def test_tc31_native_sregym_conductor_driver_diagnosis_and_mitigation_loop(tmp_p
     assert state["submitted"][1]["stage"] == "mitigation"
     assert ("otel-demo", "NetworkPolicy", "deny-cart-ingress") not in backend.resources
     assert Path(summary["trajectory_file"]).exists()
+
+
+def test_tc32_v04_clean_manifests_clusterrole_cronjob_finalizers_and_env_remove():
+    backend = InMemoryClusterBackend(
+        resources={
+            ("astronomy-shop", "Deployment", "frontend-proxy"): {
+                "metadata": {
+                    "name": "frontend-proxy",
+                    "managedFields": [{"manager": "kubectl-patch", "fieldsV1": {"huge": "x" * 5000}}],
+                    "annotations": {"kubectl.kubernetes.io/last-applied-configuration": "huge-json"},
+                },
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "frontend-proxy",
+                                    "env": [
+                                        {"name": "FRONTEND_HOST", "value": "bad-shadow"},
+                                        {"name": "FRONTEND_PORT", "value": "8080"},
+                                    ],
+                                }
+                            ]
+                        }
+                    }
+                },
+            },
+            ("_cluster", "ClusterRole", "configmap-cleanup-controller"): {
+                "rules": [{"apiGroups": [""], "resources": ["configmaps"], "verbs": ["get", "list"]}]
+            },
+            ("hotel-reservation", "ConfigMap", "reservation-cleanup-token"): {
+                "metadata": {"finalizers": ["cleanup.sregym.io/hold"], "deletionTimestamp": "2026-12-20T19:00:00Z"},
+                "data": {"token": "abc"},
+            },
+            ("hotel-reservation", "CronJob", "nightly-report"): {
+                "spec": {
+                    "jobTemplate": {
+                        "spec": {
+                            "template": {
+                                "spec": {
+                                    "containers": [
+                                        {"name": "report-job", "image": "busybox"},
+                                        {"name": "metrics-sidecar", "image": "envoy:latest"},
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        }
+    )
+    adapter = LiveK8sAdapter(backend=backend)
+    registry = AdapterRegistry(live_k8s=adapter, live_only=True)
+
+    # 1. managedFields & last-applied-configuration stripped cleanly
+    desc = registry.execute(
+        "k8s.describe_resource",
+        {"namespace": "astronomy-shop", "kind": "Deployment", "name": "frontend-proxy"},
+    )
+    assert "managedFields" not in desc["manifest"]["metadata"]
+    assert "kubectl.kubernetes.io/last-applied-configuration" not in desc["manifest"]["metadata"]["annotations"]
+
+    # 2. env_remove strips shadowed FRONTEND_HOST while preserving FRONTEND_PORT
+    registry.execute(
+        "k8s.patch_deployment",
+        {
+            "namespace": "astronomy-shop",
+            "deployment": "frontend-proxy",
+            "env_remove": ["FRONTEND_HOST"],
+        },
+    )
+    env_after = backend.resources[("astronomy-shop", "Deployment", "frontend-proxy")]["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert [e["name"] for e in env_after] == ["FRONTEND_PORT"]
+
+    # 3. ClusterRole least-privilege patch + clear_finalizers
+    registry.execute(
+        "k8s.patch_cluster_role",
+        {
+            "name": "configmap-cleanup-controller",
+            "rules": [{"api_groups": [""], "resources": ["configmaps", "configmaps/finalizers"], "verbs": ["get", "list", "patch", "update"]}],
+        },
+    )
+    assert "patch" in backend.resources[("_cluster", "ClusterRole", "configmap-cleanup-controller")]["rules"][0]["verbs"]
+
+    registry.execute(
+        "k8s.clear_finalizers",
+        {"namespace": "hotel-reservation", "kind": "ConfigMap", "name": "reservation-cleanup-token"},
+    )
+    assert backend.resources[("hotel-reservation", "ConfigMap", "reservation-cleanup-token")]["metadata"]["finalizers"] == []
+
+    # 4. CronJob sidecar converted to native initContainer with restartPolicy=Always
+    registry.execute(
+        "k8s.patch_cronjob",
+        {
+            "namespace": "hotel-reservation",
+            "name": "nightly-report",
+            "convert_sidecar_to_native_init": "metrics-sidecar",
+        },
+    )
+    cj_pod = backend.resources[("hotel-reservation", "CronJob", "nightly-report")]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    assert [c["name"] for c in cj_pod["containers"]] == ["report-job"]
+    assert cj_pod["initContainers"][0]["name"] == "metrics-sidecar"
+    assert cj_pod["initContainers"][0]["restartPolicy"] == "Always"
+
+
+def test_tc33_k8s_service_proxy_observability_and_deadline_guard():
+    proxy_calls = []
+
+    def fake_k8s_proxy(namespace: str, service: str, port: int, path: str, params):
+        proxy_calls.append((namespace, service, port, path, params))
+        return {"status": "success", "data": {"result": [{"metric": {"pod": "envoy-1"}, "value": [1, "0.99"]}]}}
+
+    obs = ObservabilityAdapter(k8s_proxy_fn=fake_k8s_proxy, observe_namespace="observe")
+    registry = AdapterRegistry(observability=obs, live_only=True)
+    res = registry.execute("obs.prom_query", {"query": "rate(container_cpu_usage_seconds_total[1m])"})
+    assert res["result_count"] == 1
+    assert proxy_calls[0][:4] == ("observe", "prometheus-server", 80, "api/v1/query")
+
+    # Deadline guard stops probing immediately when deadline_monotonic is already reached
+    store = SQLiteGraphStore(":memory:")
+    load_baseline_graph(store, K8S_BASELINE)
+    policy = PolicyEngine(hmac_secret="test-secret")
+    solver = StubSolverClient(
+        exploration_plan=[
+            ExplorationAction(
+                action="probe",
+                handler="obs.prom_query",
+                arguments={"query": "up"},
+                diagnosis=DiagnosisReport(
+                    root_cause="Envoy CPU saturation from regex filter",
+                    faulty_component="frontend-proxy",
+                    fault_category="cpu_saturation",
+                    evidence=["cpu=0.99"],
+                    confidence=0.88,
+                ),
+                reasoning="Wanted to probe again but hit deadline",
+            )
+        ]
+    )
+    runtime = OnlineInferenceRuntime(
+        store,
+        registry,
+        policy,
+        solver=solver,
+        enable_exploration=True,
+        deadline_monotonic=time.monotonic() - 1.0,
+    )
+    ctx = IncidentContext(
+        incident_id="inc-tc33",
+        root_service="frontend-proxy",
+        active_node_id="k8s_triage_entry",
+        telemetry={"oom_killed": False, "crash_loop": False, "config_mismatch": False, "error_rate": 0.0},
+    )
+    out = runtime.step(ctx)
+    assert out.status == IncidentStatus.ESCALATED
+    assert "DEADLINE_REACHED" in (out.escalation_reason or "")
+    assert out.diagnosis is not None
+    assert "DEADLINE_NOTICE" in (solver.last_envelope or "")
