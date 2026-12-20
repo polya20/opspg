@@ -1,7 +1,7 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -11,6 +11,23 @@ class IncidentStatus(str, Enum):
     EXPLORATION = "EXPLORATION"
     ESCALATED = "ESCALATED"
     ROLLED_BACK = "ROLLED_BACK"
+
+
+class DiagnosisReport(BaseModel):
+    root_cause: str = Field(..., min_length=1)
+    faulty_component: str = Field(..., min_length=1)
+    fault_category: str = Field(default="unknown")
+    evidence: List[str] = Field(default_factory=list)
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class ExplorationAction(BaseModel):
+    action: Literal["probe", "diagnose", "remediate", "escalate"]
+    handler: Optional[str] = None
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+    rollback_handler: Optional[str] = None
+    diagnosis: Optional[DiagnosisReport] = None
+    reasoning: str = ""
 
 
 class Alert(BaseModel):
@@ -35,6 +52,9 @@ class IncidentContext(BaseModel):
     mutations_executed: int = 0
     hops_executed: int = 0
     llm_calls: int = 0
+    tokens_used: int = 0
+    diagnosis: Optional[DiagnosisReport] = None
+    observations: List[Dict[str, Any]] = Field(default_factory=list)
     escalation_reason: Optional[str] = None
 
 

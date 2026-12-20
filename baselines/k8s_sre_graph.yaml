@@ -1,0 +1,152 @@
+nodes:
+  - id: k8s_triage_entry
+    name: Kubernetes Incident Triage Entry
+    action_type: DIAGNOSTIC
+    status: ACTIVE
+    sdk_handler: k8s.list_resources
+    input_schema_ref: ListResourcesInput
+    blast_radius: READ_ONLY
+    requires_signed_auth: false
+    service_dependencies: [kubernetes-cluster]
+    idempotency_key_fields: [namespace, kind]
+
+  - id: k8s_inspect_pod_logs
+    name: Inspect Crashing Pod Logs
+    action_type: DIAGNOSTIC
+    status: ACTIVE
+    sdk_handler: k8s.get_pod_logs
+    input_schema_ref: GetPodLogsInput
+    blast_radius: READ_ONLY
+    requires_signed_auth: false
+    service_dependencies: [kubernetes-cluster]
+    idempotency_key_fields: [namespace, pod_name]
+
+  - id: k8s_inspect_events
+    name: Inspect Namespace Kubernetes Events
+    action_type: DIAGNOSTIC
+    status: ACTIVE
+    sdk_handler: k8s.get_events
+    input_schema_ref: GetEventsInput
+    blast_radius: READ_ONLY
+    requires_signed_auth: false
+    service_dependencies: [kubernetes-cluster]
+    idempotency_key_fields: [namespace]
+
+  - id: obs_search_error_traces
+    name: Search Distributed Error Traces
+    action_type: DIAGNOSTIC
+    status: ACTIVE
+    sdk_handler: obs.jaeger_traces
+    input_schema_ref: JaegerTracesInput
+    blast_radius: READ_ONLY
+    requires_signed_auth: false
+    service_dependencies: [jaeger]
+    idempotency_key_fields: [service]
+
+  - id: k8s_patch_deployment_resources
+    name: Patch Deployment Limits or Replicas
+    action_type: MUTATION
+    status: ACTIVE
+    sdk_handler: k8s.patch_deployment
+    input_schema_ref: PatchDeploymentInput
+    blast_radius: LOW
+    rollback_node_id: k8s_restore_snapshot
+    requires_signed_auth: true
+    service_dependencies: [kubernetes-cluster]
+    idempotency_key_fields: [namespace, deployment]
+
+  - id: k8s_patch_configmap
+    name: Patch Service ConfigMap
+    action_type: MUTATION
+    status: ACTIVE
+    sdk_handler: k8s.patch_configmap
+    input_schema_ref: PatchConfigMapInput
+    blast_radius: LOW
+    rollback_node_id: k8s_restore_snapshot
+    requires_signed_auth: true
+    service_dependencies: [kubernetes-cluster]
+    idempotency_key_fields: [namespace, name]
+
+  - id: k8s_rollout_restart
+    name: Rollout Restart Deployment
+    action_type: MUTATION
+    status: ACTIVE
+    sdk_handler: k8s.rollout_restart
+    input_schema_ref: RolloutRestartInput
+    blast_radius: LOW
+    rollback_node_id: k8s_restore_snapshot
+    requires_signed_auth: true
+    service_dependencies: [kubernetes-cluster]
+    idempotency_key_fields: [namespace, deployment]
+
+  - id: k8s_restore_snapshot
+    name: Restore Pre-Mutation Kubernetes Snapshot
+    action_type: ROLLBACK
+    status: ACTIVE
+    sdk_handler: k8s.restore_snapshot
+    input_schema_ref: RestoreSnapshotInput
+    blast_radius: LOW
+    requires_signed_auth: true
+    service_dependencies: [kubernetes-cluster]
+    idempotency_key_fields: [namespace, snapshot_id]
+
+edges:
+  - source_node_id: k8s_triage_entry
+    target_node_id: k8s_patch_deployment_resources
+    relationship: oom_mitigation_fastpath
+    priority: 10
+    attributes:
+      condition_expr: "telemetry.oom_killed == True and telemetry.memory_limit_insufficient == True"
+      semantic_condition: null
+      guidance: "Raise container memory limits via typed Deployment patch with server-side dry-run."
+      pitfalls: "Never target kube-system or omit dry-run snapshot capture."
+
+  - source_node_id: k8s_triage_entry
+    target_node_id: k8s_patch_configmap
+    relationship: config_drift_fastpath
+    priority: 9
+    attributes:
+      condition_expr: "telemetry.config_mismatch == True and telemetry.oom_killed == False"
+      semantic_condition: null
+      guidance: "Patch invalid ConfigMap keys via typed SDK with automatic pre-mutation snapshot."
+      pitfalls: "Verify downstream pod reload or health probe after patching ConfigMap."
+
+  - source_node_id: k8s_triage_entry
+    target_node_id: k8s_inspect_pod_logs
+    relationship: crashloop_triage
+    priority: 8
+    attributes:
+      condition_expr: "telemetry.crash_loop == True and telemetry.oom_killed == False"
+      semantic_condition: null
+      guidance: "Inspect previous container logs before deciding whether to patch or restart."
+      pitfalls: "Blindly restarting a CrashLooping pod without fixing the underlying fault causes loops."
+
+  - source_node_id: k8s_triage_entry
+    target_node_id: obs_search_error_traces
+    relationship: latency_error_triage
+    priority: 7
+    attributes:
+      condition_expr: "telemetry.error_rate > 0.05 and telemetry.oom_killed == False and telemetry.crash_loop == False and telemetry.config_mismatch == False"
+      semantic_condition: null
+      guidance: "Query Jaeger distributed error traces to isolate the failing downstream microservice."
+      pitfalls: "Filter traces to error spans only to protect token budget."
+
+  - source_node_id: k8s_inspect_pod_logs
+    target_node_id: k8s_rollout_restart
+    relationship: transient_deadlock_recovery
+    priority: 6
+    attributes:
+      condition_expr: "telemetry.transient_deadlock == True"
+      semantic_condition: "Logs confirm a transient deadlock or stale connection pool with no config error."
+      guidance: "Trigger a controlled rollout restart with post-action health verification."
+      pitfalls: "Do not restart if logs indicate missing env vars, bad credentials, or OOM."
+
+  - source_node_id: obs_search_error_traces
+    target_node_id: k8s_inspect_events
+    relationship: correlate_trace_with_events
+    priority: 5
+    attributes:
+      condition_expr: "telemetry.error_rate > 0.05"
+      semantic_condition: null
+      guidance: "Correlate failing trace spans with Kubernetes scheduling, probe, or volume events."
+      pitfalls: "Limit event fetch to latest 25 events."

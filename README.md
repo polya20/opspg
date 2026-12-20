@@ -1,7 +1,7 @@
 # OpsPG — Stop Giving LLMs a Bash Shell in Production
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Tests: 16/16 Passing](https://img.shields.io/badge/tests-16%2F16%20passing-brightgreen.svg)](#verification-suite)
+[![Tests: 24/24 Passing](https://img.shields.io/badge/tests-24%2F24%20passing-brightgreen.svg)](#verification-suite)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Architecture Article](https://img.shields.io/badge/Abundance%20AI-Architecture%20Deep%20Dive-D4F338.svg)](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/)
 
@@ -100,6 +100,35 @@ Every architectural claim in this repo is backed by a deterministic, offline tes
   - `TC-15`: CI/CD deploy webhook atomically evicts dependent nodes to `STALE`
 - **Suite E — End-to-End Closed Loop (`tests/test_e2e_incident.py`)**
   - `TC-16`: Full lifecycle from YAML bootstrap → alert storm → hybrid remediation → trajectory audit → offline evolution → human approval → replay verification
+- **Suite F — SREGym Two-Tier Exploration & Live Adapters (`tests/test_sregym_exploration.py`)**
+  - `TC-17`: Generalizable Kubernetes SRE baseline graph (`baselines/k8s_sre_graph.yaml`) deterministic OOM fast-path (`llm_calls == 0`)
+  - `TC-18`: Bounded Tier-1 `EXPLORATION` resolves a novel ungraphed fault via read-only probes → structured `DiagnosisReport` → policy-gated typed patch
+  - `TC-19`: Exploration perimeter hard-blocks mutating handlers during read-only probes (`DENY_MUTATION_IN_EXPLORATION`) and rejects shell injection payloads
+  - `TC-20`: Step and token budgets enforce hard exploration termination with graceful escalation
+  - `TC-21`: Live Kubernetes adapter server-side dry-run validation + pre-mutation snapshot capture & automatic `k8s.restore_snapshot` rollback on SLO degradation
+  - `TC-22`: Typed Prometheus, Jaeger, Loki observability adapter response trimming + SREGym MCP JSON-RPC client
+  - `TC-23`: `OpenAICompatibleSolverClient` and `AnthropicSolverClient` JSON-envelope isolation and token accounting
+  - `TC-24`: `SREGymAgent` two-tier Diagnosis → Mitigation runner and leaderboard metrics aggregation (`Diag %`, `Mit %`, `E2E %`, `TTD`, `TTM`, `Tokens`)
+
+### SREGym Benchmark Mode (v0.2)
+
+Install optional live Kubernetes client support and run the two-tier `SREGymAgent` CLI (`Tier 0` procedural graph fast-path + `Tier 1` bounded read-only exploration):
+
+```bash
+pip install -e ".[k8s,dev]"
+
+# Offline smoke check (zero external cluster or API keys required)
+opspg-sregym --problem-id demo-smoke --offline-smoke
+
+# Live SREGym cluster run (OpenAI-compatible or Anthropic solver)
+OPENAI_API_KEY=... opspg-sregym \
+  --problem-id k8s-target-fault \
+  --namespace default \
+  --service frontend \
+  --prometheus-url http://localhost:9090 \
+  --jaeger-url http://localhost:16686 \
+  --loki-url http://localhost:3100
+```
 
 ---
 

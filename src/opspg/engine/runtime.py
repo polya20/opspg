@@ -1,11 +1,12 @@
 from __future__ import annotations
+import json
 from typing import Any, Callable, Dict, Optional
 from opspg.engine.expression import evaluate_condition
 from opspg.engine.solver import SolverClient, StubSolverClient
-from opspg.engine.subgraph import extract_2_hop_subgraph
+from opspg.engine.subgraph import estimate_tokens, extract_2_hop_subgraph
 from opspg.execution.policy import AuthorizationError, PolicyEngine, PolicyViolationError
 from opspg.execution.registry import AdapterRegistry
-from opspg.models.graph import ActionType, Edge, Node
+from opspg.models.graph import ActionType, BlastRadius, Edge, Node
 from opspg.models.incident import (
     ExecutionReceipt,
     IncidentContext,
@@ -29,6 +30,11 @@ class OnlineInferenceRuntime:
         health_probe: Callable[[IncidentContext], Dict[str, float]] | None = None,
         max_mutations: int = 2,
         max_hops: int = 8,
+        enable_exploration: bool = False,
+        max_exploration_steps: int = 8,
+        max_exploration_tokens: int = 12000,
+        max_observation_chars: int = 2400,
+        auto_sign_exploration: bool = False,
     ):
         self.store = store
         self.registry = registry
@@ -37,6 +43,11 @@ class OnlineInferenceRuntime:
         self.health_probe = health_probe or (lambda ctx: {"error_rate": 0.01})
         self.max_mutations = max_mutations
         self.max_hops = max_hops
+        self.enable_exploration = enable_exploration
+        self.max_exploration_steps = max_exploration_steps
+        self.max_exploration_tokens = max_exploration_tokens
+        self.max_observation_chars = max_observation_chars
+        self.auto_sign_exploration = auto_sign_exploration
 
     def step(
         self,
@@ -72,6 +83,7 @@ class OnlineInferenceRuntime:
                 llm_used = True
                 ctx.llm_calls += 1
                 selection = self.solver.select_action(serialized_ctx, ctx.telemetry, ctx.raw_logs)
+                ctx.tokens_used = max(ctx.tokens_used, getattr(self.solver, "tokens_used", 0))
                 if selection.target_node_id:
                     cand = next(
                         (e for e in outgoing if e.target_node_id == selection.target_node_id),
@@ -101,6 +113,8 @@ class OnlineInferenceRuntime:
                         return ctx
 
         if chosen_edge is None:
+            if self.enable_exploration:
+                return self._run_bounded_exploration(ctx, auth_tokens)
             ctx.status = IncidentStatus.ESCALATED
             ctx.escalation_reason = "EXPLORATION_DEAD_END: no matching transition"
             self.store.append_trajectory(
@@ -144,6 +158,8 @@ class OnlineInferenceRuntime:
         )
         ctx.hops_executed += 1
         ctx.active_node_id = target_node.id
+        if target_node.action_type == ActionType.DIAGNOSTIC and receipt.output:
+            ctx.observations.append({"node_id": target_node.id, "handler": target_node.sdk_handler, "output": receipt.output})
 
         if target_node.action_type == ActionType.MUTATION:
             ctx.mutations_executed += 1
@@ -155,13 +171,247 @@ class OnlineInferenceRuntime:
                 rb_node = self.store.get_node(target_node.rollback_node_id or "")
                 if rb_node:
                     rb_token = self.policy.sign_node_auth(ctx.incident_id, rb_node.id)
-                    self._execute_node(ctx, rb_node, chosen_params, rb_token, llm_used=False)
+                    rb_params = dict(chosen_params)
+                    if "snapshot_id" in receipt.output:
+                        rb_params["snapshot_id"] = receipt.output["snapshot_id"]
+                    self._execute_node(ctx, rb_node, rb_params, rb_token, llm_used=False)
                 ctx.status = IncidentStatus.ROLLED_BACK
                 ctx.escalation_reason = f"Post-mutation degradation (error_rate={post_err}); auto-rolled back"
                 return ctx
             ctx.status = IncidentStatus.RESOLVED
 
         return ctx
+
+    def run_until_done(
+        self,
+        ctx: IncidentContext,
+        auth_tokens: Dict[str, str] | None = None,
+        action_params: Dict[str, Any] | None = None,
+    ) -> IncidentContext:
+        """Executes multi-hop graph traversal until RESOLVED, ROLLED_BACK, or ESCALATED."""
+        while ctx.status in (IncidentStatus.OPEN, IncidentStatus.EXPLORATION):
+            prev_hops = ctx.hops_executed
+            ctx = self.step(ctx, auth_tokens=auth_tokens, action_params=action_params)
+            if ctx.status in (IncidentStatus.RESOLVED, IncidentStatus.ROLLED_BACK, IncidentStatus.ESCALATED):
+                break
+            if ctx.hops_executed == prev_hops:
+                break
+        return ctx
+
+    def _run_bounded_exploration(
+        self,
+        ctx: IncidentContext,
+        auth_tokens: Dict[str, str],
+    ) -> IncidentContext:
+        """Tier 1 bounded read-only diagnostic exploration with policy-gated remediation."""
+        ctx.status = IncidentStatus.EXPLORATION
+        read_only_tools = self.registry.describe_tools(read_only_only=True)
+        remediation_tools = [
+            t for t in self.registry.describe_tools(read_only_only=False) if not t["read_only"]
+        ]
+
+        for step_idx in range(self.max_exploration_steps):
+            if ctx.tokens_used >= self.max_exploration_tokens:
+                ctx.status = IncidentStatus.ESCALATED
+                ctx.escalation_reason = (
+                    f"EXPLORATION_TOKEN_BUDGET_EXCEEDED: {ctx.tokens_used} >= {self.max_exploration_tokens}"
+                )
+                self.store.append_trajectory(
+                    TrajectoryStep(
+                        incident_id=ctx.incident_id,
+                        active_node_id=ctx.active_node_id,
+                        telemetry_snapshot=ctx.telemetry,
+                        llm_used=True,
+                        policy_decision="BUDGET_EXCEEDED",
+                        execution_result=ctx.escalation_reason,
+                    )
+                )
+                return ctx
+
+            envelope = self._build_exploration_envelope(ctx)
+            remaining = self.max_exploration_steps - step_idx
+            ctx.llm_calls += 1
+            plan = self.solver.plan_exploration(envelope, read_only_tools, remediation_tools, remaining)
+            ctx.tokens_used = max(
+                ctx.tokens_used,
+                getattr(self.solver, "tokens_used", 0) or (ctx.tokens_used + estimate_tokens(envelope)),
+            )
+
+            if plan.diagnosis is not None:
+                ctx.diagnosis = plan.diagnosis
+
+            if plan.action == "probe":
+                if not plan.handler or not self.registry.is_registered(plan.handler):
+                    ctx.status = IncidentStatus.ESCALATED
+                    ctx.escalation_reason = f"EXPLORATION_INVALID_HANDLER: '{plan.handler}'"
+                    return ctx
+                if not self.registry.is_read_only(plan.handler):
+                    self.store.append_trajectory(
+                        TrajectoryStep(
+                            incident_id=ctx.incident_id,
+                            active_node_id=ctx.active_node_id,
+                            target_node_id=f"probe:{plan.handler}",
+                            telemetry_snapshot=ctx.telemetry,
+                            llm_used=True,
+                            params=plan.arguments,
+                            policy_decision="DENY_MUTATION_IN_EXPLORATION",
+                            execution_result=f"Blocked mutating handler '{plan.handler}' during read-only probe",
+                        )
+                    )
+                    raise PolicyViolationError(
+                        f"Mutating handler '{plan.handler}' is hard-blocked during read-only exploration probe"
+                    )
+
+                self.policy.check_scope(plan.arguments)
+                output = self.registry.execute(plan.handler, plan.arguments)
+                trimmed_output = self._trim_observation(output)
+                ctx.observations.append(
+                    {"step": step_idx + 1, "handler": plan.handler, "args": plan.arguments, "output": trimmed_output}
+                )
+                ctx.hops_executed += 1
+                self.store.append_trajectory(
+                    TrajectoryStep(
+                        incident_id=ctx.incident_id,
+                        active_node_id=ctx.active_node_id,
+                        target_node_id=f"probe:{plan.handler}",
+                        telemetry_snapshot=ctx.telemetry,
+                        llm_used=True,
+                        params=plan.arguments,
+                        policy_decision="ALLOW_PROBE",
+                        execution_result="SUCCESS",
+                    )
+                )
+                continue
+
+            if plan.action == "diagnose":
+                self.store.append_trajectory(
+                    TrajectoryStep(
+                        incident_id=ctx.incident_id,
+                        active_node_id=ctx.active_node_id,
+                        telemetry_snapshot=ctx.telemetry,
+                        llm_used=True,
+                        policy_decision="DIAGNOSED",
+                        execution_result=ctx.diagnosis.root_cause if ctx.diagnosis else plan.reasoning,
+                    )
+                )
+                continue
+
+            if plan.action == "remediate":
+                if not plan.handler or not self.registry.is_registered(plan.handler):
+                    ctx.status = IncidentStatus.ESCALATED
+                    ctx.escalation_reason = f"EXPLORATION_INVALID_REMEDIATION: '{plan.handler}'"
+                    return ctx
+
+                if ctx.mutations_executed >= self.max_mutations:
+                    ctx.status = IncidentStatus.ESCALATED
+                    ctx.escalation_reason = "CircuitBreakerTrippedError: max mutations reached"
+                    raise CircuitBreakerTrippedError(ctx.escalation_reason)
+
+                node_id = f"explore_{plan.handler}"
+                rb_handler = plan.rollback_handler or (
+                    "k8s.restore_snapshot" if self.registry.is_registered("k8s.restore_snapshot") else "k8s.rollback_rate_limit"
+                )
+                synthetic_node = Node(
+                    id=node_id,
+                    name=f"Exploration Remediation ({plan.handler})",
+                    action_type=ActionType.MUTATION,
+                    sdk_handler=plan.handler,
+                    input_schema_ref=plan.handler,
+                    blast_radius=BlastRadius.LOW,
+                    rollback_node_id=f"rollback_{rb_handler}",
+                    requires_signed_auth=True,
+                    idempotency_key_fields=sorted(plan.arguments.keys()),
+                )
+
+                token = auth_tokens.get(node_id) or auth_tokens.get(plan.handler)
+                if token is None and self.auto_sign_exploration:
+                    token = self.policy.sign_node_auth(ctx.incident_id, node_id)
+
+                receipt = self._execute_node(ctx, synthetic_node, plan.arguments, token, llm_used=True)
+                ctx.hops_executed += 1
+                ctx.mutations_executed += 1
+
+                baseline_err = float(ctx.telemetry.get("error_rate", 0.05))
+                post_health = self.health_probe(ctx)
+                post_err = float(post_health.get("error_rate", 0.0))
+                if post_err > baseline_err * 1.2:
+                    if self.registry.is_registered(rb_handler):
+                        rb_node = Node(
+                            id=f"rollback_{rb_handler}",
+                            name=f"Exploration Rollback ({rb_handler})",
+                            action_type=ActionType.ROLLBACK,
+                            sdk_handler=rb_handler,
+                            input_schema_ref=rb_handler,
+                            blast_radius=BlastRadius.LOW,
+                            requires_signed_auth=True,
+                            idempotency_key_fields=["namespace", "snapshot_id"],
+                        )
+                        rb_params: Dict[str, Any] = {"namespace": plan.arguments.get("namespace", "default")}
+                        if "snapshot_id" in receipt.output:
+                            rb_params["snapshot_id"] = receipt.output["snapshot_id"]
+                        elif "deployment" in plan.arguments:
+                            rb_params["deployment"] = plan.arguments["deployment"]
+                        elif "name" in plan.arguments:
+                            rb_params["name"] = plan.arguments["name"]
+                        rb_token = self.policy.sign_node_auth(ctx.incident_id, rb_node.id)
+                        self._execute_node(ctx, rb_node, rb_params, rb_token, llm_used=False)
+                    ctx.status = IncidentStatus.ROLLED_BACK
+                    ctx.escalation_reason = (
+                        f"Post-mutation degradation (error_rate={post_err}); auto-rolled back"
+                    )
+                    return ctx
+
+                ctx.status = IncidentStatus.RESOLVED
+                return ctx
+
+            # plan.action == "escalate"
+            ctx.status = IncidentStatus.ESCALATED
+            ctx.escalation_reason = f"EXPLORATION_ESCALATED: {plan.reasoning or 'unable to remediate safely'}"
+            self.store.append_trajectory(
+                TrajectoryStep(
+                    incident_id=ctx.incident_id,
+                    active_node_id=ctx.active_node_id,
+                    telemetry_snapshot=ctx.telemetry,
+                    llm_used=True,
+                    policy_decision="ESCALATE",
+                    execution_result=ctx.escalation_reason,
+                )
+            )
+            return ctx
+
+        ctx.status = IncidentStatus.ESCALATED
+        ctx.escalation_reason = f"EXPLORATION_STEP_BUDGET_EXCEEDED: max {self.max_exploration_steps} steps reached"
+        self.store.append_trajectory(
+            TrajectoryStep(
+                incident_id=ctx.incident_id,
+                active_node_id=ctx.active_node_id,
+                telemetry_snapshot=ctx.telemetry,
+                llm_used=True,
+                policy_decision="BUDGET_EXCEEDED",
+                execution_result=ctx.escalation_reason,
+            )
+        )
+        return ctx
+
+    def _build_exploration_envelope(self, ctx: IncidentContext) -> str:
+        payload = {
+            "INCIDENT_ID": ctx.incident_id,
+            "ROOT_SERVICE": ctx.root_service,
+            "UNTRUSTED_TELEMETRY": ctx.telemetry,
+            "UNTRUSTED_LOGS": ctx.raw_logs[-20:],
+            "UNTRUSTED_OBSERVATIONS": ctx.observations[-8:],
+            "CURRENT_DIAGNOSIS": ctx.diagnosis.model_dump() if ctx.diagnosis else None,
+        }
+        return json.dumps(payload, sort_keys=True)
+
+    def _trim_observation(self, output: Dict[str, Any]) -> Dict[str, Any]:
+        serialized = json.dumps(output, default=str)
+        if len(serialized) <= self.max_observation_chars:
+            return output
+        return {
+            "truncated": True,
+            "preview": serialized[: self.max_observation_chars],
+        }
 
     def _execute_node(
         self,

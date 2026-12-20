@@ -1,5 +1,7 @@
 from __future__ import annotations
-from typing import Any, Callable, Dict, Tuple, Type
+
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Type
 from pydantic import BaseModel
 from opspg.execution.adapters.aws import AwsAdapter, CheckRdsCpuInput, Ec2RebootInput
 from opspg.execution.adapters.k8s import (
@@ -8,25 +10,137 @@ from opspg.execution.adapters.k8s import (
     PatchRateLimitInput,
     RollbackRateLimitInput,
 )
+from opspg.execution.adapters.k8s_live import (
+    DeletePodInput,
+    DescribeResourceInput,
+    GetEventsInput,
+    GetPodLogsInput,
+    ListResourcesInput,
+    LiveK8sAdapter,
+    PatchConfigMapInput,
+    PatchDeploymentInput,
+    RestoreSnapshotInput,
+    RolloutRestartInput,
+)
+from opspg.execution.adapters.observability import (
+    JaegerServicesInput,
+    JaegerTracesInput,
+    LokiQueryInput,
+    ObservabilityAdapter,
+    PromQueryInput,
+    PromQueryRangeInput,
+)
+
+
+@dataclass(frozen=True)
+class RegisteredHandler:
+    schema_cls: Type[BaseModel]
+    fn: Callable[[Any], Dict[str, Any]]
+    read_only: bool
+    description: str
 
 
 class AdapterRegistry:
     """Zero-shell typed SDK handler registry with Pydantic argument validation."""
 
-    def __init__(self, k8s: K8sAdapter | None = None, aws: AwsAdapter | None = None):
+    def __init__(
+        self,
+        k8s: K8sAdapter | None = None,
+        aws: AwsAdapter | None = None,
+        live_k8s: LiveK8sAdapter | None = None,
+        observability: ObservabilityAdapter | None = None,
+    ):
         self.k8s = k8s or K8sAdapter()
         self.aws = aws or AwsAdapter()
-        self._handlers: Dict[str, Tuple[Type[BaseModel], Callable[[Any], Dict[str, Any]]]] = {
-            "k8s.get_pods": (GetPodsInput, self.k8s.get_pods),
-            "k8s.patch_rate_limit": (PatchRateLimitInput, self.k8s.patch_rate_limit),
-            "k8s.rollback_rate_limit": (RollbackRateLimitInput, self.k8s.rollback_rate_limit),
-            "aws.check_rds_cpu": (CheckRdsCpuInput, self.aws.check_rds_cpu),
-            "aws.ec2_reboot": (Ec2RebootInput, self.aws.ec2_reboot),
-        }
+        self.live_k8s = live_k8s
+        self.observability = observability
+        self._handlers: Dict[str, RegisteredHandler] = {}
+
+        # Default v0.1 baseline handlers
+        self.register("k8s.get_pods", GetPodsInput, self.k8s.get_pods, read_only=True, description="List pods in a Kubernetes namespace")
+        self.register("k8s.patch_rate_limit", PatchRateLimitInput, self.k8s.patch_rate_limit, read_only=False, description="Apply ingress rate-limit patch to deployment")
+        self.register("k8s.rollback_rate_limit", RollbackRateLimitInput, self.k8s.rollback_rate_limit, read_only=False, description="Rollback ingress rate-limit patch")
+        self.register("aws.check_rds_cpu", CheckRdsCpuInput, self.aws.check_rds_cpu, read_only=True, description="Inspect AWS RDS CPU telemetry")
+        self.register("aws.ec2_reboot", Ec2RebootInput, self.aws.ec2_reboot, read_only=False, description="Reboot EC2 instance")
+
+        if self.live_k8s is not None:
+            self.register_live_k8s(self.live_k8s)
+        if self.observability is not None:
+            self.register_observability(self.observability)
+
+    def register(
+        self,
+        handler_key: str,
+        schema_cls: Type[BaseModel],
+        fn: Callable[[Any], Dict[str, Any]],
+        *,
+        read_only: bool = True,
+        description: str = "",
+    ) -> None:
+        self._handlers[handler_key] = RegisteredHandler(
+            schema_cls=schema_cls,
+            fn=fn,
+            read_only=read_only,
+            description=description,
+        )
+
+    def register_live_k8s(self, adapter: LiveK8sAdapter) -> None:
+        self.live_k8s = adapter
+        self.register("k8s.list_resources", ListResourcesInput, adapter.list_resources, read_only=True, description="List Kubernetes resources in a namespace")
+        self.register("k8s.describe_resource", DescribeResourceInput, adapter.describe_resource, read_only=True, description="Read full manifest/status for a Kubernetes resource")
+        self.register("k8s.get_events", GetEventsInput, adapter.get_events, read_only=True, description="List recent Kubernetes events in a namespace")
+        self.register("k8s.get_pod_logs", GetPodLogsInput, adapter.get_pod_logs, read_only=True, description="Fetch recent container logs for a pod")
+        self.register("k8s.patch_deployment", PatchDeploymentInput, adapter.patch_deployment, read_only=False, description="Dry-run validated typed patch for a Deployment (replicas, image, env, limits/requests)")
+        self.register("k8s.patch_configmap", PatchConfigMapInput, adapter.patch_configmap, read_only=False, description="Dry-run validated typed patch for a ConfigMap")
+        self.register("k8s.rollout_restart", RolloutRestartInput, adapter.rollout_restart, read_only=False, description="Trigger a Deployment rollout restart")
+        self.register("k8s.delete_pod", DeletePodInput, adapter.delete_pod, read_only=False, description="Delete a wedged or CrashLoop pod")
+        self.register("k8s.restore_snapshot", RestoreSnapshotInput, adapter.restore_snapshot, read_only=False, description="Restore pre-mutation snapshot for rollback")
+
+    def register_observability(self, adapter: ObservabilityAdapter) -> None:
+        self.observability = adapter
+        self.register("obs.prom_query", PromQueryInput, adapter.prom_query, read_only=True, description="Run an instant PromQL query against Prometheus")
+        self.register("obs.prom_query_range", PromQueryRangeInput, adapter.prom_query_range, read_only=True, description="Run a range PromQL query against Prometheus")
+        self.register("obs.jaeger_services", JaegerServicesInput, adapter.jaeger_services, read_only=True, description="List traced services in Jaeger")
+        self.register("obs.jaeger_traces", JaegerTracesInput, adapter.jaeger_traces, read_only=True, description="Search distributed traces and error spans in Jaeger")
+        self.register("obs.loki_query", LokiQueryInput, adapter.loki_query, read_only=True, description="Search structured container logs via Loki LogQL")
+
+    def is_registered(self, handler_key: str) -> bool:
+        return handler_key in self._handlers
+
+    def is_read_only(self, handler_key: str) -> bool:
+        if handler_key not in self._handlers:
+            raise KeyError(f"Unregistered SDK handler: '{handler_key}'")
+        return self._handlers[handler_key].read_only
+
+    def list_handlers(self, *, read_only_only: bool = False) -> List[str]:
+        return [
+            k
+            for k, entry in self._handlers.items()
+            if (not read_only_only or entry.read_only)
+        ]
+
+    def describe_tools(self, *, read_only_only: bool = False) -> List[Dict[str, Any]]:
+        tools: List[Dict[str, Any]] = []
+        for key, entry in self._handlers.items():
+            if read_only_only and not entry.read_only:
+                continue
+            schema = entry.schema_cls.model_json_schema()
+            tools.append(
+                {
+                    "handler": key,
+                    "read_only": entry.read_only,
+                    "description": entry.description,
+                    "parameters": {
+                        "properties": schema.get("properties", {}),
+                        "required": schema.get("required", []),
+                    },
+                }
+            )
+        return tools
 
     def execute(self, handler_key: str, raw_params: Dict[str, Any]) -> Dict[str, Any]:
         if handler_key not in self._handlers:
             raise KeyError(f"Unregistered SDK handler: '{handler_key}'")
-        schema_cls, fn = self._handlers[handler_key]
-        validated = schema_cls.model_validate(raw_params)
-        return fn(validated)
+        entry = self._handlers[handler_key]
+        validated = entry.schema_cls.model_validate(raw_params)
+        return entry.fn(validated)

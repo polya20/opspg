@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "opspg"
-version = "0.1.0"
-description = "Procedural Graph SRE Remediation Platform: deterministic-first incident automation with 2-hop LLM scoping, zero-shell typed SDKs, and human-gated self-evolution."
+version = "0.2.0"
+description = "Procedural Graph SRE Remediation Platform: deterministic-first incident automation with 2-hop LLM scoping, zero-shell typed SDKs, bounded SREGym exploration, and human-gated self-evolution."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -14,13 +14,20 @@ dependencies = [
     "pyyaml>=6.0",
     "fastapi>=0.110.0",
     "uvicorn>=0.27.0",
+    "httpx>=0.27.0",
 ]
 
 [project.optional-dependencies]
+k8s = [
+    "kubernetes>=29.0.0",
+]
 dev = [
     "pytest>=8.0",
     "httpx>=0.27.0",
 ]
+
+[project.scripts]
+opspg-sregym = "opspg.sregym.runner:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
