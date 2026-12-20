@@ -261,19 +261,23 @@ def run_conductor_session(
         raw_logs=[f"SREGym app description: {app_info.get('descriptions', '')[:800]}"],
     )
 
-    # 3. Execute OpsPG two-tier triage -> diagnosis -> typed remediation
-    result = agent.run_incident(spec)
+    # 3. Strict two-stage SREGym execution:
+    #    Stage 1 (diagnosis): strictly READ-ONLY (allow_mutations=False) -> POST /submit diagnosis
+    #    Stage 2 (mitigation): wait for Conductor stage=='mitigation' -> allow_mutations=True -> POST /submit mitigation
     submissions: List[Dict[str, Any]] = []
-
     current_stage = str(status_info.get("stage") or (stages[0] if stages else "diagnosis"))
+    result: SREGymIncidentResult
+    prior_ctx = None
 
-    # 4. Submit Diagnosis stage if required
     if "diagnosis" in stages or current_stage == "diagnosis":
+        result = agent.run_incident(spec, allow_mutations=False)
+        prior_ctx = getattr(agent, "last_context", None)
         diag_text = _format_diagnosis_answer(result, app_info)
         diag_resp = _submit_stage(client, base_url, "diagnosis", diag_text)
         submissions.append({"stage": "diagnosis", "response": diag_resp})
+    else:
+        result = agent.run_incident(spec, allow_mutations=True)
 
-    # 5. Wait for Mitigation stage (if multi-stage) and submit Mitigation
     if "mitigation" in stages:
         next_stage = _wait_for_stage(
             client,
@@ -282,6 +286,16 @@ def run_conductor_session(
             poll_interval=poll_interval,
         )
         if next_stage != "done":
+            # Refresh deadline from Conductor for mitigation stage
+            try:
+                mit_status = client.get(f"{base_url}/status", timeout=10.0).json()
+                mit_rem = mit_status.get("agent_remaining_seconds")
+                if isinstance(mit_rem, (int, float)) and mit_rem > 40:
+                    agent.runtime.deadline_monotonic = time.monotonic() + max(30.0, float(mit_rem) - 35.0)
+            except Exception:
+                pass
+            if prior_ctx is not None:
+                result = agent.run_incident(spec, allow_mutations=True, prior_context=prior_ctx)
             mit_summary = (
                 f"OpsPG remediated {problem_id} ({result.status.value}) via {result.tier_used} "
                 f"in {result.mutations_executed} typed SDK mutation(s)."

@@ -20,7 +20,6 @@ class TriageDigest(BaseModel):
     admission_webhooks: List[Dict[str, Any]] = Field(default_factory=list)
     cronjobs_and_jobs: List[Dict[str, Any]] = Field(default_factory=list)
     terminating_or_finalizer_resources: List[Dict[str, Any]] = Field(default_factory=list)
-    recently_mutated_deployments: List[Dict[str, Any]] = Field(default_factory=list)
     derived_telemetry: Dict[str, Any] = Field(default_factory=dict)
     estimated_tokens: int = 0
 
@@ -30,8 +29,8 @@ class DeterministicTriageCollector:
 
     Gathers high-signal Kubernetes anomalies (unhealthy pods + logs, Warning events,
     Services with zero ready endpoints, Pending PVCs, NetworkPolicy specs, Admission
-    Webhooks, stuck CronJobs/Jobs, terminating ConfigMaps with finalizers, and
-    Deployments with generation > 1) in a single deterministic pass (0 LLM calls).
+    Webhooks, stuck CronJobs/Jobs, and terminating ConfigMaps with finalizers) in a
+    single deterministic pass (0 LLM calls).
     """
 
     def __init__(self, registry: AdapterRegistry, max_digest_tokens: int = 1800) -> None:
@@ -179,20 +178,6 @@ class DeterministicTriageCollector:
                     }
                 )
 
-        # 9. Recently mutated Deployments (generation > 1)
-        dep_resp = self._safe_call("k8s.list_resources", {"namespace": namespace, "kind": "Deployment"})
-        for dep in dep_resp.get("items", []):
-            gen = int(dep.get("generation") or 1)
-            if gen > 1:
-                digest.recently_mutated_deployments.append(
-                    {
-                        "name": dep.get("name"),
-                        "generation": gen,
-                        "replicas": dep.get("replicas"),
-                        "readyReplicas": dep.get("readyReplicas"),
-                    }
-                )
-
         digest.derived_telemetry = {
             "oom_killed": oom_detected,
             "crash_loop": crash_loop_detected,
@@ -203,7 +188,6 @@ class DeterministicTriageCollector:
             "admission_webhook_count": len(digest.admission_webhooks),
             "cronjob_job_anomaly_count": len(digest.cronjobs_and_jobs),
             "finalizer_stuck_count": len(digest.terminating_or_finalizer_resources),
-            "mutated_deployment_count": len(digest.recently_mutated_deployments),
         }
 
         serialized = json.dumps(digest.model_dump(exclude={"estimated_tokens"}), separators=(",", ":"))

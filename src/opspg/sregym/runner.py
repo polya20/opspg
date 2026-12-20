@@ -112,52 +112,58 @@ class SREGymAgent:
         spec: SREGymIncidentSpec,
         diagnosis_oracle: Optional[Callable[[IncidentContext], bool]] = None,
         mitigation_oracle: Optional[Callable[[IncidentContext], bool]] = None,
+        *,
+        allow_mutations: bool = True,
+        prior_context: Optional[IncidentContext] = None,
     ) -> SREGymIncidentResult:
         t0 = time.perf_counter()
         baseline_tokens = getattr(self.solver, "tokens_used", 0)
+        self.runtime.allow_mutations = allow_mutations
 
         preflight_telemetry: Dict[str, Any] = {}
         preflight_params: Dict[str, Any] = {}
         initial_observations: List[Dict[str, Any]] = []
-        if self.enable_preflight_triage:
-            digest = self.triage_collector.collect(spec.namespace)
-            preflight_telemetry.update(digest.derived_telemetry)
-            if digest.unhealthy_pods and digest.unhealthy_pods[0].get("name"):
-                preflight_params["pod_name"] = str(digest.unhealthy_pods[0]["name"])
-            if (
-                digest.unhealthy_pods
-                or digest.warning_events
-                or digest.empty_endpoint_services
-                or digest.pending_pvcs
-                or digest.admission_webhooks
-                or digest.network_policies
-                or digest.cronjobs_and_jobs
-                or digest.terminating_or_finalizer_resources
-                or digest.recently_mutated_deployments
-            ):
-                initial_observations.append(
-                    {"step": 0, "handler": "opspg.preflight_triage", "output": digest.model_dump()}
-                )
+        if prior_context is not None:
+            ctx = prior_context.model_copy(update={"status": IncidentStatus.OPEN})
+        else:
+            if self.enable_preflight_triage:
+                digest = self.triage_collector.collect(spec.namespace)
+                preflight_telemetry.update(digest.derived_telemetry)
+                if digest.unhealthy_pods and digest.unhealthy_pods[0].get("name"):
+                    preflight_params["pod_name"] = str(digest.unhealthy_pods[0]["name"])
+                if (
+                    digest.unhealthy_pods
+                    or digest.warning_events
+                    or digest.empty_endpoint_services
+                    or digest.pending_pvcs
+                    or digest.admission_webhooks
+                    or digest.network_policies
+                    or digest.cronjobs_and_jobs
+                    or digest.terminating_or_finalizer_resources
+                ):
+                    initial_observations.append(
+                        {"step": 0, "handler": "opspg.preflight_triage", "output": digest.model_dump()}
+                    )
 
-        ctx = IncidentContext(
-            incident_id=f"sregym-{spec.problem_id}",
-            root_service=spec.root_service,
-            active_node_id=spec.entry_node_id,
-            telemetry={
-                "oom_killed": False,
-                "crash_loop": False,
-                "config_mismatch": False,
-                "memory_limit_insufficient": False,
-                "error_rate": 0.0,
-                **preflight_telemetry,
-                **spec.telemetry,
-            },
-            raw_logs=list(spec.raw_logs),
-            observations=initial_observations,
-        )
+            ctx = IncidentContext(
+                incident_id=f"sregym-{spec.problem_id}",
+                root_service=spec.root_service,
+                active_node_id=spec.entry_node_id,
+                telemetry={
+                    "oom_killed": False,
+                    "crash_loop": False,
+                    "config_mismatch": False,
+                    "memory_limit_insufficient": False,
+                    "error_rate": 0.0,
+                    **preflight_telemetry,
+                    **spec.telemetry,
+                },
+                raw_logs=list(spec.raw_logs),
+                observations=initial_observations,
+            )
 
         auth_tokens: Dict[str, str] = {}
-        if self.auto_sign_mutations:
+        if self.auto_sign_mutations and allow_mutations:
             for node_id in (
                 "k8s_patch_deployment_resources",
                 "k8s_patch_configmap",
@@ -168,6 +174,7 @@ class SREGymAgent:
 
         action_params = {"namespace": spec.namespace, **preflight_params, **spec.action_params}
         final_ctx = self.runtime.run_until_done(ctx, auth_tokens=auth_tokens, action_params=action_params)
+        self.last_context = final_ctx
         elapsed = max(0.001, time.perf_counter() - t0)
 
         # If Tier 0 resolved deterministically without LLM exploration, synthesize diagnosis from graph trajectory

@@ -40,6 +40,7 @@ class OnlineInferenceRuntime:
         max_observation_chars: int = 10000,
         auto_sign_exploration: bool = False,
         deadline_monotonic: Optional[float] = None,
+        allow_mutations: bool = True,
     ):
         self.store = store
         self.registry = registry
@@ -54,6 +55,7 @@ class OnlineInferenceRuntime:
         self.max_observation_chars = max_observation_chars
         self.auto_sign_exploration = auto_sign_exploration
         self.deadline_monotonic = deadline_monotonic
+        self.allow_mutations = allow_mutations
 
     def step(
         self,
@@ -141,7 +143,14 @@ class OnlineInferenceRuntime:
             ctx.escalation_reason = "Target node missing"
             return ctx
 
-        # 3. Circuit breaker check before MUTATION
+        # 3. Circuit breaker & read-only stage check before MUTATION
+        if target_node.action_type == ActionType.MUTATION and not self.allow_mutations:
+            if self.enable_exploration:
+                return self._run_bounded_exploration(ctx, auth_tokens)
+            ctx.status = IncidentStatus.ESCALATED
+            ctx.escalation_reason = "READ_ONLY_STAGE: mutations disabled during diagnosis"
+            return ctx
+
         if target_node.action_type == ActionType.MUTATION and ctx.mutations_executed >= self.max_mutations:
             self.store.append_trajectory(
                 TrajectoryStep(
@@ -212,9 +221,11 @@ class OnlineInferenceRuntime:
         """Tier 1 bounded read-only diagnostic exploration with policy-gated remediation."""
         ctx.status = IncidentStatus.EXPLORATION
         read_only_tools = self.registry.describe_tools(read_only_only=True)
-        remediation_tools = [
-            t for t in self.registry.describe_tools(read_only_only=False) if not t["read_only"]
-        ]
+        remediation_tools = (
+            [t for t in self.registry.describe_tools(read_only_only=False) if not t["read_only"]]
+            if self.allow_mutations
+            else []
+        )
 
         for step_idx in range(self.max_exploration_steps):
             if ctx.tokens_used >= self.max_exploration_tokens:
@@ -332,9 +343,27 @@ class OnlineInferenceRuntime:
                         execution_result=ctx.diagnosis.root_cause if ctx.diagnosis else plan.reasoning,
                     )
                 )
+                if not self.allow_mutations:
+                    return ctx
                 continue
 
             if plan.action == "remediate":
+                if not self.allow_mutations:
+                    # Strict read-only diagnosis stage: record diagnosis & defer mutation until mitigation stage
+                    self.store.append_trajectory(
+                        TrajectoryStep(
+                            incident_id=ctx.incident_id,
+                            active_node_id=ctx.active_node_id,
+                            target_node_id=f"deferred:{plan.handler}",
+                            telemetry_snapshot=ctx.telemetry,
+                            llm_used=True,
+                            params=plan.arguments,
+                            policy_decision="DEFER_MUTATION_DIAGNOSIS_STAGE",
+                            execution_result=ctx.diagnosis.root_cause if ctx.diagnosis else plan.reasoning,
+                        )
+                    )
+                    return ctx
+
                 if not plan.handler or not self.registry.is_registered(plan.handler):
                     ctx.status = IncidentStatus.ESCALATED
                     ctx.escalation_reason = f"EXPLORATION_INVALID_REMEDIATION: '{plan.handler}'"
@@ -447,15 +476,22 @@ class OnlineInferenceRuntime:
         payload: Dict[str, Any] = {
             "INCIDENT_ID": ctx.incident_id,
             "ROOT_SERVICE": ctx.root_service,
+            "STAGE_MODE": "MITIGATION_AND_DIAGNOSIS" if self.allow_mutations else "READ_ONLY_DIAGNOSIS",
             "UNTRUSTED_TELEMETRY": ctx.telemetry,
             "UNTRUSTED_LOGS": ctx.raw_logs[-20:],
             "UNTRUSTED_OBSERVATIONS": ctx.observations[-10:],
             "CURRENT_DIAGNOSIS": ctx.diagnosis.model_dump() if ctx.diagnosis else None,
         }
+        if not self.allow_mutations:
+            payload["STAGE_NOTICE"] = (
+                "READ-ONLY DIAGNOSIS STAGE: Mutations are disabled. Run targeted read-only probes if needed, "
+                "then emit action='diagnose' with a complete diagnosis object."
+            )
         if time_critical:
             payload["DEADLINE_NOTICE"] = (
-                "FINAL TURN BEFORE DEADLINE: Do NOT probe again. Immediately emit action='remediate' "
-                "(if you have a safe targeted fix) or action='escalate' WITH a complete diagnosis object!"
+                "FINAL TURN BEFORE DEADLINE: Do NOT probe again. Immediately emit "
+                + ("action='remediate' or action='escalate'" if self.allow_mutations else "action='diagnose'")
+                + " WITH a complete diagnosis object!"
             )
         return json.dumps(payload, sort_keys=True)
 

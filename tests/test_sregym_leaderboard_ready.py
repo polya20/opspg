@@ -413,7 +413,9 @@ def test_tc31_native_sregym_conductor_driver_diagnosis_and_mitigation_loop(tmp_p
     monkeypatch.setenv("OPSPG_TRAJECTORY_DIR", str(tmp_path))
     monkeypatch.setenv("PROBLEM_ID", "network_policy_block")
 
-    state = {"stage": "diagnosis", "submitted": []}
+    state = {"stage": "diagnosis", "submitted": [], "policy_present_at_diagnosis": None}
+
+    backend = _make_rich_sregym_cluster()
 
     def conductor_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/get_app":
@@ -433,19 +435,21 @@ def test_tc31_native_sregym_conductor_driver_diagnosis_and_mitigation_loop(tmp_p
             body = json.loads(request.content.decode())
             state["submitted"].append(body)
             if body.get("stage") == "diagnosis":
+                # Strict stage separation: cluster MUST NOT have been mutated yet during diagnosis!
+                state["policy_present_at_diagnosis"] = (
+                    ("otel-demo", "NetworkPolicy", "deny-cart-ingress") in backend.resources
+                )
                 state["stage"] = "mitigation"
                 return httpx.Response(200, json={"status": "200", "message": "Diagnosis accepted", "stage": "diagnosis"})
             state["stage"] = "done"
             return httpx.Response(200, json={"status": "200", "message": "Mitigation accepted", "stage": "mitigation"})
         return httpx.Response(404)
 
-    backend = _make_rich_sregym_cluster()
     solver = StubSolverClient(
         exploration_plan=[
+            # Stage 1 (diagnosis): strictly read-only diagnosis
             ExplorationAction(
-                action="remediate",
-                handler="k8s.patch_network_policy",
-                arguments={"namespace": "otel-demo", "name": "deny-cart-ingress", "delete_policy": True},
+                action="diagnose",
                 diagnosis=DiagnosisReport(
                     root_cause="NetworkPolicy deny-cart-ingress blocks all ingress to cart pods",
                     faulty_component="deny-cart-ingress",
@@ -453,8 +457,15 @@ def test_tc31_native_sregym_conductor_driver_diagnosis_and_mitigation_loop(tmp_p
                     evidence=["network_policies=['deny-cart-ingress']"],
                     confidence=0.98,
                 ),
+                reasoning="Submit read-only root-cause diagnosis first",
+            ),
+            # Stage 2 (mitigation): apply typed remediation only after entering mitigation stage
+            ExplorationAction(
+                action="remediate",
+                handler="k8s.patch_network_policy",
+                arguments={"namespace": "otel-demo", "name": "deny-cart-ingress", "delete_policy": True},
                 reasoning="Remove broken NetworkPolicy blocking cart traffic",
-            )
+            ),
         ]
     )
     mock_conductor = httpx.Client(transport=httpx.MockTransport(conductor_handler))
@@ -467,6 +478,7 @@ def test_tc31_native_sregym_conductor_driver_diagnosis_and_mitigation_loop(tmp_p
     )
     assert len(state["submitted"]) == 2
     assert state["submitted"][0]["stage"] == "diagnosis"
+    assert state["policy_present_at_diagnosis"] is True
     assert "deny-cart-ingress" in state["submitted"][0]["solution"]
     assert state["submitted"][1]["stage"] == "mitigation"
     assert ("otel-demo", "NetworkPolicy", "deny-cart-ingress") not in backend.resources
