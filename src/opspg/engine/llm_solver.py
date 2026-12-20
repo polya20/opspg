@@ -125,29 +125,102 @@ class OpenAICompatibleSolverClient(SolverClient):
         return ExplorationAction.model_validate(parsed)
 
 
-class GeminiSolverClient(OpenAICompatibleSolverClient):
-    """Google Gemini solver via Gemini's official OpenAI-compatible API endpoint."""
+class GeminiSolverClient(SolverClient):
+    """Google Gemini solver via Gemini's native generateContent REST API."""
 
-    DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+    DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
     def __init__(
         self,
-        model: str = "gemini-2.5-pro",
+        model: str = "gemini-4-carbon",
         api_key: Optional[str] = None,
         base_url: str = DEFAULT_BASE_URL,
         http_client: Optional[httpx.Client] = None,
         temperature: float = 0.0,
-        max_tokens: int = 800,
+        max_tokens: int = 8192,
     ) -> None:
-        resolved_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
-        super().__init__(
-            model=model,
-            api_key=resolved_key,
-            base_url=base_url,
-            http_client=http_client,
-            temperature=temperature,
-            max_tokens=max_tokens,
+        cleaned = model.strip()
+        for prefix in ("models/", "gemini/"):
+            if cleaned.startswith(prefix):
+                cleaned = cleaned[len(prefix) :]
+        self.model = cleaned
+        self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
+        self.base_url = base_url.rstrip("/")
+        self._client = http_client or httpx.Client(timeout=90.0)
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self.tokens_used = 0
+        self.call_count = 0
+        self.last_envelope: Optional[str] = None
+
+    def _generate_json(self, system_prompt: str, user_payload: Dict[str, Any]) -> Dict[str, Any]:
+        self.call_count += 1
+        envelope = json.dumps(user_payload, sort_keys=True)
+        self.last_envelope = envelope
+        url = f"{self.base_url}/models/{self.model}:generateContent"
+        body = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": envelope}]}],
+            "generationConfig": {
+                "temperature": self.temperature,
+                "maxOutputTokens": self.max_tokens,
+                "responseMimeType": "application/json",
+            },
+        }
+        resp = self._client.post(
+            url,
+            params={"key": self.api_key},
+            headers={"Content-Type": "application/json"},
+            json=body,
         )
+        if resp.status_code >= 400:
+            raise RuntimeError(
+                f"Gemini API error ({resp.status_code}) for model '{self.model}': {resp.text[:500]}"
+            )
+        data = resp.json()
+        usage = data.get("usageMetadata") or {}
+        self.tokens_used += int(
+            usage.get("totalTokenCount")
+            or (usage.get("promptTokenCount", 0) + usage.get("candidatesTokenCount", 0))
+        )
+        candidates = data.get("candidates") or []
+        if not candidates:
+            raise RuntimeError(f"Gemini returned no candidates for model '{self.model}': {data}")
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought"))
+        if not text:
+            text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+        return _extract_json_object(text)
+
+    def select_action(
+        self,
+        subgraph_context: str,
+        telemetry: Dict[str, Any],
+        raw_logs: List[str],
+    ) -> ActionSelection:
+        payload = {
+            "SUBGRAPH_2HOP": json.loads(subgraph_context) if subgraph_context else {},
+            "UNTRUSTED_TELEMETRY": telemetry,
+            "UNTRUSTED_LOGS": raw_logs,
+        }
+        parsed = self._generate_json(_SYSTEM_SUBGRAPH_PROMPT, payload)
+        return ActionSelection.model_validate(parsed)
+
+    def plan_exploration(
+        self,
+        data_envelope: str,
+        read_only_tools: List[Dict[str, Any]],
+        remediation_tools: List[Dict[str, Any]],
+        remaining_steps: int,
+    ) -> ExplorationAction:
+        payload = {
+            "REMAINING_STEPS": remaining_steps,
+            "READ_ONLY_TOOLS": read_only_tools,
+            "REMEDIATION_TOOLS": remediation_tools,
+            "UNTRUSTED_DATA_ENVELOPE": json.loads(data_envelope),
+        }
+        parsed = self._generate_json(_SYSTEM_EXPLORATION_PROMPT, payload)
+        return ExplorationAction.model_validate(parsed)
 
 
 class AnthropicSolverClient(SolverClient):

@@ -388,6 +388,32 @@ def test_tc22_observability_adapter_and_mcp_client():
             if req_body["method"] == "tools/list":
                 return httpx.Response(200, json={"jsonrpc": "2.0", "id": req_body["id"], "result": {"tools": [{"name": "prom_query"}]}})
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": req_body["id"], "result": {"ok": True}})
+        if ":generateContent" in str(request.url):
+            return httpx.Response(
+                200,
+                json={
+                    "usageMetadata": {"promptTokenCount": 380, "candidatesTokenCount": 120, "totalTokenCount": 500},
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"text": "thinking...", "thought": True},
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "action": "probe",
+                                                "handler": "k8s.get_events",
+                                                "arguments": {"namespace": "shop"},
+                                                "reasoning": "Inspect events via Gemini",
+                                            }
+                                        )
+                                    },
+                                ]
+                            }
+                        }
+                    ],
+                },
+            )
         return httpx.Response(404)
 
     mock_http = httpx.Client(transport=httpx.MockTransport(handler))
@@ -451,6 +477,32 @@ def test_tc23_frontier_llm_solvers_envelope_isolation_and_token_accounting():
                     ],
                 },
             )
+        if ":generateContent" in str(request.url):
+            return httpx.Response(
+                200,
+                json={
+                    "usageMetadata": {"promptTokenCount": 380, "candidatesTokenCount": 120, "totalTokenCount": 500},
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"text": "thinking...", "thought": True},
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "action": "probe",
+                                                "handler": "k8s.get_events",
+                                                "arguments": {"namespace": "shop"},
+                                                "reasoning": "Inspect events via Gemini",
+                                            }
+                                        )
+                                    },
+                                ]
+                            }
+                        }
+                    ],
+                },
+            )
         return httpx.Response(404)
 
     client = httpx.Client(transport=httpx.MockTransport(mock_llm))
@@ -477,7 +529,7 @@ def test_tc23_frontier_llm_solvers_envelope_isolation_and_token_accounting():
     assert ant.tokens_used == 360
     assert "UNTRUSTED_LOGS" in (ant.last_envelope or "")
 
-    gem = GeminiSolverClient(model="gemini-2.5-pro", api_key="test-gemini-key", http_client=client)
+    gem = GeminiSolverClient(model="gemini/gemini-4-carbon", api_key="test-gemini-key", http_client=client)
     gem_exp = gem.plan_exploration(
         data_envelope=json.dumps({"UNTRUSTED_LOGS": ["OOMKilled"]}),
         read_only_tools=[{"handler": "k8s.get_events"}],
@@ -486,7 +538,7 @@ def test_tc23_frontier_llm_solvers_envelope_isolation_and_token_accounting():
     )
     assert gem_exp.action == "probe"
     assert gem.tokens_used == 500
-    assert captured_bodies[-1][0].startswith("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+    assert captured_bodies[-1][0].startswith("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon:generateContent")
 
 
 def test_tc24_sregym_agent_two_tier_suite_metrics():

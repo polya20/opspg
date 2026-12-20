@@ -23,7 +23,7 @@ cat >> "$AGENTS_YAML" <<EOF
     kickoff_workdir: .
     kickoff_env:
       OPSPG_PROVIDER: "gemini"
-      OPSPG_MODEL: "gemini-2.5-pro"
+      OPSPG_MODEL: "gemini-4-carbon"
     install_script: null
     agent_version: "0.3.0"
     container_isolation: false

@@ -181,10 +181,17 @@ def run_conductor_session(
     policy = PolicyEngine(hmac_secret=os.environ.get("OPSPG_HMAC_SECRET", "sregym-conductor-secret"))
 
     chosen_provider = (provider or os.environ.get("OPSPG_PROVIDER") or "gemini").lower()
-    chosen_model = model or os.environ.get("MODEL") or os.environ.get("OPSPG_MODEL")
+    chosen_model = (
+        model
+        or os.environ.get("AGENT_MODEL")
+        or os.environ.get("SREGYM_AGENT_MODEL")
+        or os.environ.get("MODEL")
+        or os.environ.get("OPSPG_MODEL")
+    )
+    logger.info("OpsPG driver initialized: provider=%s model=%s namespace=%s", chosen_provider, chosen_model or "default", namespace)
     if solver is None:
         if chosen_provider == "gemini":
-            solver = GeminiSolverClient(model=chosen_model or "gemini-4-carbon", max_tokens=1600)
+            solver = GeminiSolverClient(model=chosen_model or "gemini-4-carbon", max_tokens=8192)
         elif chosen_provider == "anthropic":
             solver = AnthropicSolverClient(model=chosen_model or "claude-sonnet-4-20250514", max_tokens=1200)
         elif chosen_provider == "stub":
