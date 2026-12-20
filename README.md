@@ -3,6 +3,9 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Tests: 16/16 Passing](https://img.shields.io/badge/tests-16%2F16%20passing-brightgreen.svg)](#verification-suite)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Architecture Article](https://img.shields.io/badge/Abundance%20AI-Architecture%20Deep%20Dive-D4F338.svg)](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/)
+
+> **Architecture Deep Dive:** Read the full engineering walkthrough on Abundance AI Insights — [OpsPG: Stop Giving SRE AI Agents a Bash Shell in Production](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/).
 
 **OpsPG** is a procedural-graph SRE remediation engine built on one simple premise: **autonomous infrastructure agents shouldn't hallucinate `kubectl` commands inside a 100k-token context window.**
 
@@ -101,6 +104,8 @@ Every architectural claim in this repo is backed by a deterministic, offline tes
 ---
 
 ## Architecture & Extending OpsPG
+
+For a detailed architectural review of why OpsPG pairs a 2-hop procedural graph with zero-shell typed SDKs and human-gated replay evolution, see [OpsPG: Stop Giving SRE AI Agents a Bash Shell in Production](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/) on [Abundance AI](https://www.abundanceai.com/insights/).
 
 - `src/opspg/models/` — Pydantic v2 schemas for nodes, edges, incidents, trajectories, and mutations
 - `src/opspg/store/` — `GraphStore` abstraction (`sqlite_store.py` for persistent local/MVP, `neo4j_store.py` stub for scale)
