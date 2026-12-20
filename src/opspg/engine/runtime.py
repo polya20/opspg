@@ -361,6 +361,18 @@ class OnlineInferenceRuntime:
                     )
                     return ctx
 
+                if plan.needs_followup and ctx.mutations_executed < self.max_mutations:
+                    ctx.observations.append(
+                        {
+                            "step": step_idx + 1,
+                            "handler": plan.handler,
+                            "args": plan.arguments,
+                            "output": self._trim_observation(receipt.output),
+                            "followup_requested": True,
+                        }
+                    )
+                    continue
+
                 ctx.status = IncidentStatus.RESOLVED
                 return ctx
 

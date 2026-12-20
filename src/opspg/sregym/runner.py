@@ -21,6 +21,7 @@ from opspg.execution.policy import PolicyEngine
 from opspg.execution.registry import AdapterRegistry
 from opspg.ingestion.bootstrap import load_baseline_graph
 from opspg.models.incident import DiagnosisReport, IncidentContext, IncidentStatus
+from opspg.sregym.triage import DeterministicTriageCollector
 from opspg.store.sqlite_store import SQLiteGraphStore
 
 
@@ -76,12 +77,15 @@ class SREGymAgent:
         max_exploration_steps: int = 8,
         max_exploration_tokens: int = 12000,
         auto_sign_mutations: bool = True,
+        enable_preflight_triage: bool = True,
     ) -> None:
         self.store = store
         self.registry = registry
         self.policy = policy
         self.solver = solver
         self.auto_sign_mutations = auto_sign_mutations
+        self.enable_preflight_triage = enable_preflight_triage
+        self.triage_collector = DeterministicTriageCollector(registry=registry)
         self.runtime = OnlineInferenceRuntime(
             store=store,
             registry=registry,
@@ -104,6 +108,26 @@ class SREGymAgent:
         t0 = time.perf_counter()
         baseline_tokens = getattr(self.solver, "tokens_used", 0)
 
+        preflight_telemetry: Dict[str, Any] = {}
+        preflight_params: Dict[str, Any] = {}
+        initial_observations: List[Dict[str, Any]] = []
+        if self.enable_preflight_triage:
+            digest = self.triage_collector.collect(spec.namespace)
+            preflight_telemetry.update(digest.derived_telemetry)
+            if digest.unhealthy_pods and digest.unhealthy_pods[0].get("name"):
+                preflight_params["pod_name"] = str(digest.unhealthy_pods[0]["name"])
+            if (
+                digest.unhealthy_pods
+                or digest.warning_events
+                or digest.empty_endpoint_services
+                or digest.pending_pvcs
+                or digest.admission_webhooks
+                or digest.network_policies
+            ):
+                initial_observations.append(
+                    {"step": 0, "handler": "opspg.preflight_triage", "output": digest.model_dump()}
+                )
+
         ctx = IncidentContext(
             incident_id=f"sregym-{spec.problem_id}",
             root_service=spec.root_service,
@@ -114,9 +138,11 @@ class SREGymAgent:
                 "config_mismatch": False,
                 "memory_limit_insufficient": False,
                 "error_rate": 0.0,
+                **preflight_telemetry,
                 **spec.telemetry,
             },
             raw_logs=list(spec.raw_logs),
+            observations=initial_observations,
         )
 
         auth_tokens: Dict[str, str] = {}
@@ -129,7 +155,7 @@ class SREGymAgent:
             ):
                 auth_tokens[node_id] = self.policy.sign_node_auth(ctx.incident_id, node_id)
 
-        action_params = {"namespace": spec.namespace, **spec.action_params}
+        action_params = {"namespace": spec.namespace, **preflight_params, **spec.action_params}
         final_ctx = self.runtime.run_until_done(ctx, auth_tokens=auth_tokens, action_params=action_params)
         elapsed = max(0.001, time.perf_counter() - t0)
 

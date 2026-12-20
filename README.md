@@ -1,7 +1,7 @@
 # OpsPG — Stop Giving LLMs a Bash Shell in Production
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Tests: 24/24 Passing](https://img.shields.io/badge/tests-24%2F24%20passing-brightgreen.svg)](#verification-suite)
+[![Tests: 30/30 Passing](https://img.shields.io/badge/tests-30%2F30%20passing-brightgreen.svg)](#verification-suite)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Architecture Article](https://img.shields.io/badge/Abundance%20AI-Architecture%20Deep%20Dive-D4F338.svg)](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/)
 
@@ -109,12 +109,22 @@ Every architectural claim in this repo is backed by a deterministic, offline tes
   - `TC-22`: Typed Prometheus, Jaeger, Loki observability adapter response trimming + SREGym MCP JSON-RPC client
   - `TC-23`: `OpenAICompatibleSolverClient` and `AnthropicSolverClient` JSON-envelope isolation and token accounting
   - `TC-24`: `SREGymAgent` two-tier Diagnosis → Mitigation runner and leaderboard metrics aggregation (`Diag %`, `Mit %`, `E2E %`, `TTD`, `TTM`, `Tokens`)
+- **Suite G — SREGym Full-Stack K8s Coverage & Leaderboard Readiness (`tests/test_sregym_leaderboard_ready.py`)**
+  - `TC-25`: Zero-LLM `DeterministicTriageCollector` detects CrashLoop/OOM pods, empty Service Endpoints, Pending PVCs, NetworkPolicies, and Admission Webhooks in ≤ 1,200 tokens
+  - `TC-26`: Full typed Kubernetes mutation SDK (`Service`, `NetworkPolicy`, `StatefulSet`, `Ingress`, `PVC`, `Role`, `AdmissionWebhook`) with dry-run validation and snapshot rollback
+  - `TC-27`: Anti-"unsafe-pass" `PolicyEngine` guardrails hard-block wildcard RBAC grants (`"*"`) and `privileged: true` escalation
+  - `TC-28`: Coordinated 2-step remediation (`needs_followup=True`) within `max_mutations=2` circuit breaker
+  - `TC-29` & `TC-30`: Multi-layer fault resolution with preflight digest and `SREGymConductorBridge` trajectory submission artifact export
 
-### SREGym Benchmark Mode (v0.2)
+### SREGym Benchmark Mode (v0.3)
 
-Install optional live Kubernetes client support and run the two-tier `SREGymAgent` CLI (`Tier 0` procedural graph fast-path + `Tier 1` bounded read-only exploration):
+Run on an ephemeral 32 GB Ubuntu VM with one bootstrap script ([scripts/run_sregym_vm.sh](scripts/run_sregym_vm.sh)) or locally:
 
 ```bash
+# On a 32GB Ubuntu cloud VM (installs Docker, KIND, kubectl, Helm, SREGym, OpsPG)
+bash scripts/run_sregym_vm.sh
+
+# Or install locally with live Kubernetes SDK support
 pip install -e ".[k8s,dev]"
 
 # Offline smoke check (zero external cluster or API keys required)

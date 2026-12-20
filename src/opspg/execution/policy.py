@@ -44,10 +44,30 @@ class PolicyEngine:
         ns = params.get("namespace")
         if ns and ns in self.blocked_namespaces:
             raise PolicyViolationError(f"Namespace '{ns}' is hard-blocked from automated actions")
-        for key in ("db_instance_id", "instance_id", "deployment"):
+        for key in ("db_instance_id", "instance_id", "deployment", "statefulset"):
             val = params.get(key)
             if val and val in self.blocked_resources:
                 raise PolicyViolationError(f"Resource '{val}' is protected by policy")
+
+        # Anti-unsafe-pass guardrail: block wildcard RBAC grants
+        rules = params.get("rules")
+        if isinstance(rules, list):
+            for rule in rules:
+                if not isinstance(rule, dict):
+                    continue
+                for field in ("verbs", "resources", "api_groups"):
+                    vals = rule.get(field) or []
+                    if "*" in vals:
+                        raise PolicyViolationError(
+                            f"Wildcard RBAC grant ('*' in {field}) is hard-blocked to prevent unsafe privilege escalation"
+                        )
+
+        # Anti-unsafe-pass guardrail: block privileged container escalation
+        sc = params.get("security_context")
+        if isinstance(sc, dict) and sc.get("privileged") is True:
+            raise PolicyViolationError(
+                "Privileged container escalation (security_context.privileged=True) is hard-blocked by policy"
+            )
 
     def compute_idempotency_key(self, incident_id: str, node: Node, params: Dict[str, Any]) -> str:
         scoped = {k: params.get(k) for k in node.idempotency_key_fields}

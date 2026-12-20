@@ -19,6 +19,13 @@ from opspg.execution.adapters.k8s_live import (
     LiveK8sAdapter,
     PatchConfigMapInput,
     PatchDeploymentInput,
+    PatchIngressInput,
+    PatchNetworkPolicyInput,
+    PatchPvcInput,
+    PatchRbacRoleInput,
+    PatchServiceInput,
+    PatchStatefulSetInput,
+    PatchWebhookInput,
     RestoreSnapshotInput,
     RolloutRestartInput,
 )
@@ -90,8 +97,15 @@ class AdapterRegistry:
         self.register("k8s.describe_resource", DescribeResourceInput, adapter.describe_resource, read_only=True, description="Read full manifest/status for a Kubernetes resource")
         self.register("k8s.get_events", GetEventsInput, adapter.get_events, read_only=True, description="List recent Kubernetes events in a namespace")
         self.register("k8s.get_pod_logs", GetPodLogsInput, adapter.get_pod_logs, read_only=True, description="Fetch recent container logs for a pod")
-        self.register("k8s.patch_deployment", PatchDeploymentInput, adapter.patch_deployment, read_only=False, description="Dry-run validated typed patch for a Deployment (replicas, image, env, limits/requests)")
+        self.register("k8s.patch_deployment", PatchDeploymentInput, adapter.patch_deployment, read_only=False, description="Dry-run validated typed patch for a Deployment (replicas, image, env, limits, security_context)")
+        self.register("k8s.patch_statefulset", PatchStatefulSetInput, adapter.patch_statefulset, read_only=False, description="Dry-run validated typed patch for a StatefulSet (replicas, image, env, limits, security_context)")
         self.register("k8s.patch_configmap", PatchConfigMapInput, adapter.patch_configmap, read_only=False, description="Dry-run validated typed patch for a ConfigMap")
+        self.register("k8s.patch_service", PatchServiceInput, adapter.patch_service, read_only=False, description="Dry-run validated typed patch for a Service (selector, ports, internal_traffic_policy)")
+        self.register("k8s.patch_network_policy", PatchNetworkPolicyInput, adapter.patch_network_policy, read_only=False, description="Dry-run validated typed patch or safe deletion for a NetworkPolicy")
+        self.register("k8s.patch_ingress", PatchIngressInput, adapter.patch_ingress, read_only=False, description="Dry-run validated typed patch for an Ingress backend or annotations")
+        self.register("k8s.patch_pvc", PatchPvcInput, adapter.patch_pvc, read_only=False, description="Dry-run validated typed patch for a PersistentVolumeClaim storage request or class")
+        self.register("k8s.patch_rbac_role", PatchRbacRoleInput, adapter.patch_rbac_role, read_only=False, description="Least-privilege typed patch for an RBAC Role (wildcards blocked by PolicyEngine)")
+        self.register("k8s.patch_webhook", PatchWebhookInput, adapter.patch_webhook, read_only=False, description="Dry-run validated typed patch or removal of a failing Admission Webhook")
         self.register("k8s.rollout_restart", RolloutRestartInput, adapter.rollout_restart, read_only=False, description="Trigger a Deployment rollout restart")
         self.register("k8s.delete_pod", DeletePodInput, adapter.delete_pod, read_only=False, description="Delete a wedged or CrashLoop pod")
         self.register("k8s.restore_snapshot", RestoreSnapshotInput, adapter.restore_snapshot, read_only=False, description="Restore pre-mutation snapshot for rollback")

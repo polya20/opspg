@@ -26,6 +26,7 @@ class ExplorationAction(BaseModel):
     handler: Optional[str] = None
     arguments: Dict[str, Any] = Field(default_factory=dict)
     rollback_handler: Optional[str] = None
+    needs_followup: bool = False
     diagnosis: Optional[DiagnosisReport] = None
     reasoning: str = ""
 
