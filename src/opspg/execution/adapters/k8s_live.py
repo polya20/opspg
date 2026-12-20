@@ -518,6 +518,7 @@ class KubernetesClientBackend:
                 "name": item.metadata.name,
                 "namespace": getattr(item.metadata, "namespace", None) or "_cluster",
                 "kind": kind,
+                "labels": self._to_dict(getattr(item.metadata, "labels", {}) or {}) if kind in {"Pod", "Deployment", "StatefulSet", "Service"} else None,
                 "status": self._to_dict(getattr(item, "status", {})),
                 "spec": self._to_dict(getattr(item, "spec", {})) if kind in {"Service", "NetworkPolicy", "PersistentVolumeClaim"} else {},
                 "subsets": self._to_dict(getattr(item, "subsets", [])) if kind == "Endpoints" else None,

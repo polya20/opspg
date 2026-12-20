@@ -56,6 +56,7 @@ class AdapterRegistry:
         aws: AwsAdapter | None = None,
         live_k8s: LiveK8sAdapter | None = None,
         observability: ObservabilityAdapter | None = None,
+        live_only: bool = False,
     ):
         self.k8s = k8s or K8sAdapter()
         self.aws = aws or AwsAdapter()
@@ -63,12 +64,13 @@ class AdapterRegistry:
         self.observability = observability
         self._handlers: Dict[str, RegisteredHandler] = {}
 
-        # Default v0.1 baseline handlers
-        self.register("k8s.get_pods", GetPodsInput, self.k8s.get_pods, read_only=True, description="List pods in a Kubernetes namespace")
-        self.register("k8s.patch_rate_limit", PatchRateLimitInput, self.k8s.patch_rate_limit, read_only=False, description="Apply ingress rate-limit patch to deployment")
-        self.register("k8s.rollback_rate_limit", RollbackRateLimitInput, self.k8s.rollback_rate_limit, read_only=False, description="Rollback ingress rate-limit patch")
-        self.register("aws.check_rds_cpu", CheckRdsCpuInput, self.aws.check_rds_cpu, read_only=True, description="Inspect AWS RDS CPU telemetry")
-        self.register("aws.ec2_reboot", Ec2RebootInput, self.aws.ec2_reboot, read_only=False, description="Reboot EC2 instance")
+        if not live_only:
+            # Default v0.1 baseline handlers
+            self.register("k8s.get_pods", GetPodsInput, self.k8s.get_pods, read_only=True, description="List pods in a Kubernetes namespace")
+            self.register("k8s.patch_rate_limit", PatchRateLimitInput, self.k8s.patch_rate_limit, read_only=False, description="Apply ingress rate-limit patch to deployment")
+            self.register("k8s.rollback_rate_limit", RollbackRateLimitInput, self.k8s.rollback_rate_limit, read_only=False, description="Rollback ingress rate-limit patch")
+            self.register("aws.check_rds_cpu", CheckRdsCpuInput, self.aws.check_rds_cpu, read_only=True, description="Inspect AWS RDS CPU telemetry")
+            self.register("aws.ec2_reboot", Ec2RebootInput, self.aws.ec2_reboot, read_only=False, description="Reboot EC2 instance")
 
         if self.live_k8s is not None:
             self.register_live_k8s(self.live_k8s)

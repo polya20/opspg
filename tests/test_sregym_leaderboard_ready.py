@@ -408,7 +408,7 @@ def test_tc29_and_tc30_multi_layer_sregym_agent_and_submission_artifact(tmp_path
 
 
 def test_tc31_native_sregym_conductor_driver_diagnosis_and_mitigation_loop(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("AGENT_LOGS_DIR", str(tmp_path))
+    monkeypatch.setenv("OPSPG_TRAJECTORY_DIR", str(tmp_path))
     monkeypatch.setenv("PROBLEM_ID", "network_policy_block")
 
     state = {"stage": "diagnosis", "submitted": []}

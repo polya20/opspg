@@ -98,11 +98,14 @@ def _save_trajectory_jsonl(
     result: SREGymIncidentResult,
     output_dir: Optional[str] = None,
 ) -> Path:
-    base_dir = output_dir or os.environ.get("AGENT_LOGS_DIR") or "."
-    traj_dir = Path(base_dir) / "trajectory"
+    # Keep OpsPG local trajectories outside SREGym's strict AGENT_LOGS_DIR/trajectory validator
+    # unless an explicit output_dir is requested.
+    base_dir = output_dir or os.environ.get("OPSPG_TRAJECTORY_DIR") or "/tmp/opspg_trajectories"
+    traj_dir = Path(base_dir)
     traj_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(timezone.utc).strftime("%m%d_%H%M%S")
-    out_file = traj_dir / f"{ts}_{problem_id}_opspg_trajectory.jsonl"
+    safe_pid = "".join(c if c.isalnum() or c in "-_" else "_" for c in problem_id)
+    out_file = traj_dir / f"{ts}_{safe_pid}_opspg_trajectory.jsonl"
 
     steps = store.get_trajectories(f"sregym-{problem_id}")
     with out_file.open("w", encoding="utf-8") as fh:
@@ -136,8 +139,8 @@ def run_conductor_session(
     cluster_backend: Optional[K8sClusterBackend] = None,
     solver: Optional[SolverClient] = None,
     obs_http_client: Optional[httpx.Client] = None,
-    max_exploration_steps: int = 12,
-    max_exploration_tokens: int = 40000,
+    max_exploration_steps: int = 14,
+    max_exploration_tokens: int = 250000,
     poll_interval: float = 1.0,
 ) -> Dict[str, Any]:
     """Full live SREGym Conductor loop: GET /get_app -> OpsPG triage/remediation -> POST /submit."""
@@ -196,7 +199,7 @@ def run_conductor_session(
         if any_obs_up:
             obs = ObservabilityAdapter(prometheus_url=prom_url, jaeger_url=jaeger_url, loki_url=loki_url)
 
-    registry = AdapterRegistry(live_k8s=live_k8s, observability=obs)
+    registry = AdapterRegistry(live_k8s=live_k8s, observability=obs, live_only=True)
     policy = PolicyEngine(hmac_secret=os.environ.get("OPSPG_HMAC_SECRET", "sregym-conductor-secret"))
 
     chosen_provider = (provider or os.environ.get("OPSPG_PROVIDER") or "gemini").lower()
