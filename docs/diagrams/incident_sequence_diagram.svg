@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 860" width="1240" height="860" role="img" aria-labelledby="seqTitle seqDesc">
+  <title id="seqTitle">OpsPG End-to-End Incident Remediation, Security Gate &amp; Auto-Rollback Sequence Diagram</title>
+  <desc id="seqDesc">Sequence diagram tracing three OpsPG execution flows across Alert/User, Correlator and Preflight, Postgres Procedural Graph, OnlineInferenceRuntime, PolicyEngine, Typed Kubernetes SDK, and Offline Replay with Human Approval: Tier-0 0-LLM fast-path, Tier-1 dual-model exploration with prompt-injection blocking, and post-mutation SLO degradation auto-rollback.</desc>
+  <defs>
+    <marker id="qArrG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D4F338"/></marker>
+    <marker id="qArrB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#38BDF8"/></marker>
+    <marker id="qArrA" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#F59E0B"/></marker>
+    <marker id="qArrR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#F87171"/></marker>
+    <marker id="qArrP" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#A78BFA"/></marker>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .sans { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1240" height="860" fill="#090D10"/>
+  <rect x="16" y="16" width="1208" height="828" rx="12" fill="#0D1114" stroke="#1E293B" stroke-width="1.3"/>
+
+  <!-- Header -->
+  <text x="44" y="48" class="mono" font-size="11.5" fill="#D4F338" letter-spacing="2">EXECUTION SEQUENCE DIAGRAM · OPSPG v0.7.0</text>
+  <text x="44" y="78" class="sans" font-size="24" font-weight="650" fill="#F5F1E8">End-to-End Incident Lifecycle: Fast-Path, Injection Defense &amp; Auto-Rollback</text>
+  <text x="44" y="100" class="sans" font-size="13" fill="#9CA3AF">Traces every call from alert correlation through 2-hop graph extraction, HMAC policy checks, dry-run snapshot execution, rollback, and offline human-gated evolution.</text>
+
+  <!-- 7 LIFELINE HEADERS (centers at x = 110, 280, 450, 620, 790, 960, 1130) -->
+  <g>
+    <rect x="40" y="122" width="140" height="44" rx="8" fill="#141E28" stroke="#38BDF8" stroke-width="1.5"/>
+    <text x="110" y="142" text-anchor="middle" class="sans" font-size="12.5" font-weight="650" fill="#F5F1E8">Alert / User</text>
+    <text x="110" y="157" text-anchor="middle" class="mono" font-size="10" fill="#94A3B8">Storm / Trigger</text>
+
+    <rect x="210" y="122" width="140" height="44" rx="8" fill="#141E28" stroke="#38BDF8" stroke-width="1.5"/>
+    <text x="280" y="142" text-anchor="middle" class="sans" font-size="12.5" font-weight="650" fill="#F5F1E8">Correlator</text>
+    <text x="280" y="157" text-anchor="middle" class="mono" font-size="10" fill="#94A3B8">Preflight (0 LLM)</text>
+
+    <rect x="380" y="122" width="140" height="44" rx="8" fill="#192412" stroke="#D4F338" stroke-width="1.5"/>
+    <text x="450" y="142" text-anchor="middle" class="sans" font-size="12.5" font-weight="650" fill="#F5F1E8">GraphStore</text>
+    <text x="450" y="157" text-anchor="middle" class="mono" font-size="10" fill="#D4F338">Postgres + DAG</text>
+
+    <rect x="550" y="122" width="140" height="44" rx="8" fill="#1A172B" stroke="#A78BFA" stroke-width="1.5"/>
+    <text x="620" y="142" text-anchor="middle" class="sans" font-size="12.5" font-weight="650" fill="#F5F1E8">Runtime</text>
+    <text x="620" y="157" text-anchor="middle" class="mono" font-size="10" fill="#C4B5FD">AST / Dual-Model</text>
+
+    <rect x="720" y="122" width="140" height="44" rx="8" fill="#251D10" stroke="#F59E0B" stroke-width="1.5"/>
+    <text x="790" y="142" text-anchor="middle" class="sans" font-size="12.5" font-weight="650" fill="#F5F1E8">PolicyEngine</text>
+    <text x="790" y="157" text-anchor="middle" class="mono" font-size="10" fill="#FBBF24">HMAC + Taint</text>
+
+    <rect x="890" y="122" width="140" height="44" rx="8" fill="#1A222B" stroke="#38BDF8" stroke-width="1.5"/>
+    <text x="960" y="142" text-anchor="middle" class="sans" font-size="12.5" font-weight="650" fill="#F5F1E8">Typed SDK</text>
+    <text x="960" y="157" text-anchor="middle" class="mono" font-size="10" fill="#94A3B8">K8s / Topo / Obs</text>
+
+    <rect x="1060" y="122" width="140" height="44" rx="8" fill="#192412" stroke="#D4F338" stroke-width="1.5"/>
+    <text x="1130" y="142" text-anchor="middle" class="sans" font-size="12.5" font-weight="650" fill="#F5F1E8">Offline / SRE</text>
+    <text x="1130" y="157" text-anchor="middle" class="mono" font-size="10" fill="#D4F338">Replay + Gate</text>
+  </g>
+
+  <!-- Vertical Lifelines -->
+  <g stroke="#24303E" stroke-width="1.4" stroke-dasharray="5 5">
+    <line x1="110" y1="166" x2="110" y2="808"/>
+    <line x1="280" y1="166" x2="280" y2="808"/>
+    <line x1="450" y1="166" x2="450" y2="808"/>
+    <line x1="620" y1="166" x2="620" y2="808"/>
+    <line x1="790" y1="166" x2="790" y2="808"/>
+    <line x1="960" y1="166" x2="960" y2="808"/>
+    <line x1="1130" y1="166" x2="1130" y2="808"/>
+  </g>
+
+  <!-- PHASE A: TIER 0 DETERMINISTIC FAST-PATH -->
+  <rect x="36" y="182" width="1168" height="196" rx="8" fill="#D4F338" fill-opacity="0.04" stroke="#D4F338" stroke-opacity="0.35"/>
+  <rect x="44" y="190" width="318" height="22" rx="4" fill="#192412" stroke="#D4F338" stroke-opacity="0.6"/>
+  <text x="54" y="205" class="mono" font-size="10.5" font-weight="700" fill="#D4F338">PHASE A · TIER 0 DETERMINISTIC FAST-PATH (0 LLM)</text>
+
+  <!-- 1. Alert storm -> Correlator -->
+  <line x1="110" y1="234" x2="276" y2="234" stroke="#38BDF8" stroke-width="2" marker-end="url(#qArrB)"/>
+  <text x="193" y="226" text-anchor="middle" class="mono" font-size="11" fill="#F5F1E8">1. 15 alerts burst</text>
+
+  <!-- 2. Correlator -> Runtime -->
+  <line x1="280" y1="262" x2="616" y2="262" stroke="#38BDF8" stroke-width="2" marker-end="url(#qArrB)"/>
+  <text x="448" y="254" text-anchor="middle" class="mono" font-size="11" fill="#F5F1E8">2. 1 root IncidentContext + preflight digest</text>
+
+  <!-- 3. Runtime <-> GraphStore -->
+  <line x1="620" y1="290" x2="454" y2="290" stroke="#D4F338" stroke-width="2" marker-end="url(#qArrG)"/>
+  <text x="537" y="282" text-anchor="middle" class="mono" font-size="11" fill="#D4F338">3. extract_2_hop (≤1500 tok, active)</text>
+
+  <!-- 4. AST match -> PolicyEngine -->
+  <line x1="620" y1="322" x2="786" y2="322" stroke="#D4F338" stroke-width="2" marker-end="url(#qArrG)"/>
+  <text x="703" y="314" text-anchor="middle" class="mono" font-size="11" fill="#D4F338">4. AST match (0 LLM) → verify HMAC</text>
+
+  <!-- 5. PolicyEngine -> Typed SDK -->
+  <line x1="790" y1="352" x2="956" y2="352" stroke="#F59E0B" stroke-width="2" marker-end="url(#qArrA)"/>
+  <text x="873" y="344" text-anchor="middle" class="mono" font-size="11" fill="#FBBF24">5. dry_run → snapshot → replace</text>
+
+  <!-- PHASE B: TIER 1 DUAL-MODEL EXPLORATION + INJECTION BLOCK -->
+  <rect x="36" y="392" width="1168" height="202" rx="8" fill="#A78BFA" fill-opacity="0.05" stroke="#A78BFA" stroke-opacity="0.4"/>
+  <rect x="44" y="400" width="430" height="22" rx="4" fill="#1A172B" stroke="#A78BFA" stroke-opacity="0.7"/>
+  <text x="54" y="415" class="mono" font-size="10.5" font-weight="700" fill="#C4B5FD">PHASE B · TIER 1 DUAL-MODEL PROBING &amp; PROMPT-INJECTION DEFENSE</text>
+
+  <!-- 6. Fast probe_solver reads K8s + Bi-Temporal Topology -->
+  <line x1="620" y1="448" x2="956" y2="448" stroke="#A78BFA" stroke-width="2" marker-end="url(#qArrP)"/>
+  <text x="788" y="440" text-anchor="middle" class="mono" font-size="11" fill="#C4B5FD">6. Tier-1a probe_solver: read_only probes (k8s.*, obs.*, topo.*)</text>
+
+  <!-- 7. Untrusted data returned inside envelope -->
+  <line x1="960" y1="478" x2="624" y2="478" stroke="#38BDF8" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#qArrB)"/>
+  <text x="792" y="470" text-anchor="middle" class="mono" font-size="11" fill="#94A3B8">7. [UNTRUSTED_DATA] stripped of managedFields + injection blocks</text>
+
+  <!-- 8. Prompt injection attempt blocked at PolicyEngine -->
+  <line x1="620" y1="514" x2="786" y2="514" stroke="#F87171" stroke-width="2.2" marker-end="url(#qArrR)"/>
+  <text x="703" y="506" text-anchor="middle" class="mono" font-size="11" fill="#FCA5A5">8. Injected / unauthorized mutation</text>
+  <line x1="790" y1="540" x2="624" y2="540" stroke="#F87171" stroke-width="2.2" stroke-dasharray="4 3" marker-end="url(#qArrR)"/>
+  <text x="707" y="533" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#F87171">DENY (Missing HMAC / Tainted Arg)</text>
+
+  <!-- 9. Tier-1b frontier solver verifies & executes safe fix -->
+  <line x1="620" y1="574" x2="956" y2="574" stroke="#F59E0B" stroke-width="2" marker-end="url(#qArrA)"/>
+  <text x="788" y="566" text-anchor="middle" class="mono" font-size="11" fill="#FBBF24">9. Tier-1b frontier verify → HMAC-signed typed remediation</text>
+
+  <!-- PHASE C: POST-MUTATION AUTO-ROLLBACK & OFFLINE HUMAN-GATED EVOLUTION -->
+  <rect x="36" y="608" width="1168" height="186" rx="8" fill="#F87171" fill-opacity="0.04" stroke="#F87171" stroke-opacity="0.38"/>
+  <rect x="44" y="616" width="440" height="22" rx="4" fill="#2A1417" stroke="#F87171" stroke-opacity="0.7"/>
+  <text x="54" y="631" class="mono" font-size="10.5" font-weight="700" fill="#FCA5A5">PHASE C · AUTO-ROLLBACK ON SLO DEGRADATION &amp; OFFLINE EVOLUTION</text>
+
+  <!-- 10. Health probe degrades -->
+  <line x1="960" y1="664" x2="624" y2="664" stroke="#F87171" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#qArrR)"/>
+  <text x="792" y="656" text-anchor="middle" class="mono" font-size="11" fill="#FCA5A5">10. Health probe: error_rate &gt; 1.2× baseline</text>
+
+  <!-- 11. Auto-rollback -->
+  <line x1="620" y1="696" x2="956" y2="696" stroke="#F87171" stroke-width="2.4" marker-end="url(#qArrR)"/>
+  <text x="788" y="688" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#F87171">11. Auto-sign rollback → k8s_restore_snapshot(snap_id)</text>
+
+  <!-- 12. Trajectory persisted & Offline Replay -->
+  <line x1="620" y1="732" x2="454" y2="732" stroke="#D4F338" stroke-width="2" marker-end="url(#qArrG)"/>
+  <text x="537" y="724" text-anchor="middle" class="mono" font-size="11" fill="#D4F338">12. Append audit trajectory</text>
+
+  <line x1="450" y1="762" x2="1126" y2="762" stroke="#A78BFA" stroke-width="2" marker-end="url(#qArrP)"/>
+  <text x="788" y="754" text-anchor="middle" class="mono" font-size="11" fill="#C4B5FD">13. Offline replay sandbox → reject into H_rejected OR hold PENDING_APPROVAL</text>
+
+  <line x1="1130" y1="784" x2="454" y2="784" stroke="#D4F338" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#qArrG)"/>
+  <text x="792" y="777" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#D4F338">14. Human SRE approves → promote edge to ACTIVE</text>
+
+  <!-- Footer -->
+  <text x="40" y="828" class="mono" font-size="11" fill="#64748B">polya20/opspg v0.7.0 · abundanceai.com/insights/opspg-procedural-graph-sre-remediation · Zero-shell, auditable, human-gated SRE automation</text>
+</svg>

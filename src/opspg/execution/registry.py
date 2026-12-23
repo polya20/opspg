@@ -41,6 +41,12 @@ from opspg.execution.adapters.observability import (
     PromQueryInput,
     PromQueryRangeInput,
 )
+from opspg.execution.adapters.topology_advisory import (
+    BlastRadiusInput,
+    PastIncidentsInput,
+    RecentChangesInput,
+    TemporalTopologyAdvisoryAdapter,
+)
 
 
 @dataclass(frozen=True)
@@ -60,12 +66,14 @@ class AdapterRegistry:
         aws: AwsAdapter | None = None,
         live_k8s: LiveK8sAdapter | None = None,
         observability: ObservabilityAdapter | None = None,
+        topology_advisory: TemporalTopologyAdvisoryAdapter | None = None,
         live_only: bool = False,
     ):
         self.k8s = k8s or K8sAdapter()
         self.aws = aws or AwsAdapter()
         self.live_k8s = live_k8s
         self.observability = observability
+        self.topology_advisory = topology_advisory
         self._handlers: Dict[str, RegisteredHandler] = {}
 
         if not live_only:
@@ -80,6 +88,8 @@ class AdapterRegistry:
             self.register_live_k8s(self.live_k8s)
         if self.observability is not None:
             self.register_observability(self.observability)
+        if self.topology_advisory is not None:
+            self.register_topology_advisory(self.topology_advisory)
 
     def register(
         self,
@@ -127,6 +137,12 @@ class AdapterRegistry:
         self.register("obs.jaeger_services", JaegerServicesInput, adapter.jaeger_services, read_only=True, description="List traced services in Jaeger")
         self.register("obs.jaeger_traces", JaegerTracesInput, adapter.jaeger_traces, read_only=True, description="Search distributed traces and error spans in Jaeger")
         self.register("obs.loki_query", LokiQueryInput, adapter.loki_query, read_only=True, description="Search structured container logs via Loki LogQL")
+
+    def register_topology_advisory(self, adapter: TemporalTopologyAdvisoryAdapter) -> None:
+        self.topology_advisory = adapter
+        self.register("topo.service_blast_radius", BlastRadiusInput, adapter.service_blast_radius, read_only=True, description="Read-only bi-temporal upstream/downstream service blast radius")
+        self.register("topo.recent_changes", RecentChangesInput, adapter.recent_changes, read_only=True, description="Read-only recent CI/CD deploy and config changes on a service and its dependencies")
+        self.register("topo.past_incidents", PastIncidentsInput, adapter.past_incidents, read_only=True, description="Read-only historical incident root causes and resolutions for a service")
 
     def is_registered(self, handler_key: str) -> bool:
         return handler_key in self._handlers

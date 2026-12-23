@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 800" width="1240" height="800" role="img" aria-labelledby="sysTitle sysDesc">
+  <title id="sysTitle">OpsPG v0.7.0 Complete Two-Layer System Architecture</title>
+  <desc id="sysDesc">Complete system architecture diagram of OpsPG v0.7.0 showing Layer 1 Executable Procedural Graph backed by GitOps YAML and PostgreSQL JSONB plus NetworkX, Hybrid Online Runtime with 0-LLM AST fast-path and dual-model bounded exploration, HMAC PolicyEngine with zero-shell typed SDKs and snapshot auto-rollback, Layer 2 strictly read-only Bi-Temporal Topology Advisory Adapter, and Offline Replay Evolution with H_rejected and Human Approval Gate.</desc>
+  <defs>
+    <marker id="sArrG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D4F338"/></marker>
+    <marker id="sArrB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#38BDF8"/></marker>
+    <marker id="sArrA" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#F59E0B"/></marker>
+    <marker id="sArrP" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#A78BFA"/></marker>
+    <marker id="sArrR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#F87171"/></marker>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .sans { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1240" height="800" fill="#090D10"/>
+  <rect x="16" y="16" width="1208" height="768" rx="12" fill="#0D1114" stroke="#1E293B" stroke-width="1.3"/>
+
+  <!-- Header -->
+  <text x="44" y="48" class="mono" font-size="11.5" fill="#D4F338" letter-spacing="2">COMPLETE SYSTEM ARCHITECTURE · OPSPG v0.7.0 (TWO-LAYER SEPARATION)</text>
+  <text x="44" y="78" class="sans" font-size="24" font-weight="650" fill="#F5F1E8">OpsPG: Executable Procedural Graph, Dual-Model Runtime &amp; Bi-Temporal Advisory Store</text>
+  <text x="44" y="100" class="sans" font-size="13" fill="#9CA3AF">Separates deterministic executable control flow (GitOps YAML + PostgreSQL/SQLite) from read-only bi-temporal topology memory and offline human-gated evolution.</text>
+
+  <!-- COLUMN 1: INGESTION & TRIGGERS -->
+  <g transform="translate(40, 126)">
+    <rect width="236" height="432" rx="10" fill="#10161C" stroke="#38BDF8" stroke-opacity="0.55" stroke-width="1.4"/>
+    <text x="16" y="26" class="mono" font-size="10.5" font-weight="700" fill="#38BDF8">1 · INGESTION &amp; TRIAGE</text>
+
+    <rect x="14" y="44" width="208" height="74" rx="8" fill="#141E28" stroke="#334155"/>
+    <text x="24" y="64" class="sans" font-size="13" font-weight="650" fill="#F5F1E8">Alert Storm / API</text>
+    <text x="24" y="82" class="mono" font-size="10.5" fill="#94A3B8">POST /api/v1/alerts</text>
+    <text x="24" y="99" class="sans" font-size="11.5" fill="#CBD5E1">15 alerts → 1 root ctx</text>
+
+    <rect x="14" y="132" width="208" height="84" rx="8" fill="#141E28" stroke="#334155"/>
+    <text x="24" y="152" class="sans" font-size="13" font-weight="650" fill="#F5F1E8">Preflight Triage (0 LLM)</text>
+    <text x="24" y="170" class="mono" font-size="10.5" fill="#D4F338">DeterministicTriageCollector</text>
+    <text x="24" y="188" class="sans" font-size="11.5" fill="#CBD5E1">Pods, Events, PVCs, Quotas,</text>
+    <text x="24" y="203" class="sans" font-size="11.5" fill="#CBD5E1">Policies, Webhooks, CronJobs</text>
+
+    <rect x="14" y="230" width="208" height="84" rx="8" fill="#141E28" stroke="#334155"/>
+    <text x="24" y="250" class="sans" font-size="13" font-weight="650" fill="#F5F1E8">Benchmark Adapters</text>
+    <text x="24" y="268" class="mono" font-size="10.5" fill="#CBD5E1">• SREGym Conductor (2-stage)</text>
+    <text x="24" y="284" class="mono" font-size="10.5" fill="#CBD5E1">• RCAEval (86.5% AC@1)</text>
+    <text x="24" y="300" class="mono" font-size="10.5" fill="#CBD5E1">• AgentDojo (0.5% ASR)</text>
+
+    <rect x="14" y="328" width="208" height="88" rx="8" fill="#1C152B" stroke="#A78BFA" stroke-dasharray="5 3"/>
+    <text x="24" y="348" class="mono" font-size="10.5" font-weight="700" fill="#C4B5FD">CI/CD DRIFT WEBHOOK</text>
+    <text x="24" y="366" class="mono" font-size="10.5" fill="#F5F1E8">POST /api/v1/webhooks/deploy</text>
+    <text x="24" y="384" class="sans" font-size="11.5" fill="#CBD5E1">Atomically marks retired</text>
+    <text x="24" y="400" class="sans" font-size="11.5" fill="#CBD5E1">service nodes STALE</text>
+  </g>
+
+  <!-- COLUMN 2: LAYER 1 EXECUTABLE PROCEDURAL GRAPH + HYBRID RUNTIME -->
+  <g transform="translate(310, 126)">
+    <rect width="530" height="432" rx="10" fill="#10161C" stroke="#D4F338" stroke-opacity="0.6" stroke-width="1.6"/>
+    <text x="16" y="26" class="mono" font-size="10.5" font-weight="700" fill="#D4F338">2 · LAYER 1: EXECUTABLE PROCEDURAL GRAPH &amp; HYBRID RUNTIME</text>
+
+    <!-- Graph Store Box -->
+    <rect x="16" y="42" width="498" height="92" rx="8" fill="#162118" stroke="#D4F338" stroke-opacity="0.7"/>
+    <text x="28" y="62" class="mono" font-size="10.5" font-weight="700" fill="#D4F338">GITOPS YAML → POSTGRESGRAPHSTORE (JSONB) / SQLITE + NETWORKX DAG</text>
+    <text x="28" y="82" class="mono" font-size="11.5" fill="#F5F1E8">baselines/ { core_sre_graph, k8s_sre_graph, rcaeval_rca_graph }</text>
+    <text x="28" y="101" class="sans" font-size="12" fill="#CBD5E1">Compiled in-memory DAG mirror · Sub-ms 2-hop BFS · Hard ≤1,500-token cap</text>
+    <text x="28" y="119" class="sans" font-size="12" fill="#94A3B8">Filters STALE &amp; PENDING_APPROVAL deterministically · ACID trajectories + H_rejected</text>
+
+    <!-- Tier 0 Fast-Path -->
+    <rect x="16" y="152" width="238" height="122" rx="8" fill="#192412" stroke="#D4F338" stroke-width="1.6"/>
+    <text x="28" y="172" class="mono" font-size="10.5" font-weight="700" fill="#D4F338">TIER 0 · 0-LLM FAST-PATH</text>
+    <text x="28" y="193" class="sans" font-size="13.5" font-weight="650" fill="#F5F1E8">Safe Python AST Evaluator</text>
+    <text x="28" y="213" class="sans" font-size="11.5" fill="#CBD5E1">• Evaluates edge condition_expr</text>
+    <text x="28" y="231" class="sans" font-size="11.5" fill="#CBD5E1">• 1 exact match → 0 LLM calls</text>
+    <text x="28" y="249" class="sans" font-size="11.5" fill="#CBD5E1">• Re-verifies every LLM pick</text>
+    <text x="28" y="264" class="mono" font-size="10.5" fill="#D4F338">&lt;150ms · 0 tokens</text>
+
+    <!-- Tier 1 Dual-Model Exploration -->
+    <rect x="274" y="152" width="240" height="122" rx="8" fill="#1A172B" stroke="#A78BFA" stroke-width="1.6"/>
+    <text x="286" y="172" class="mono" font-size="10.5" font-weight="700" fill="#C4B5FD">TIER 1 · DUAL-MODEL FINOPS</text>
+    <text x="286" y="193" class="sans" font-size="13.5" font-weight="650" fill="#F5F1E8">Bounded Exploration</text>
+    <text x="286" y="213" class="sans" font-size="11.5" fill="#CBD5E1">• Tier 1a: fast probe_solver</text>
+    <text x="286" y="231" class="sans" font-size="11.5" fill="#CBD5E1">• Tier 1b: frontier verify/fix</text>
+    <text x="286" y="249" class="sans" font-size="11.5" fill="#CBD5E1">• Compact tools + obs window</text>
+    <text x="286" y="264" class="mono" font-size="10.5" fill="#C4B5FD">~70% lower frontier spend</text>
+
+    <!-- Policy & Security Gate -->
+    <rect x="16" y="294" width="498" height="122" rx="8" fill="#251D10" stroke="#F59E0B" stroke-width="1.8"/>
+    <text x="28" y="314" class="mono" font-size="10.5" font-weight="700" fill="#FBBF24">3 · POLICY ENGINE &amp; ZERO-SHELL SECURITY PERIMETER</text>
+    <text x="28" y="335" class="sans" font-size="12" fill="#F5F1E8">• HMAC-SHA256 per-(incident, node) auth · Read-only vs mutating namespace scope</text>
+    <text x="28" y="354" class="sans" font-size="12" fill="#F5F1E8">• Anti-unsafe-pass: blocks wildcard RBAC "*" &amp; privileged:true · Pydantic v2 validation</text>
+    <text x="28" y="373" class="sans" font-size="12" fill="#F5F1E8">• Taint provenance &amp; injection quarantine (0.5% worst-case ASR on AgentDojo)</text>
+    <text x="28" y="392" class="sans" font-size="12" fill="#FBBF24">• SHA-256 idempotency cache · Mutation circuit breaker · Strict stage separation</text>
+  </g>
+
+  <!-- COLUMN 3: TYPED SDKs + LAYER 2 BI-TEMPORAL ADVISORY -->
+  <g transform="translate(874, 126)">
+    <rect width="326" height="432" rx="10" fill="#10161C" stroke="#F59E0B" stroke-opacity="0.55" stroke-width="1.4"/>
+    <text x="16" y="26" class="mono" font-size="10.5" font-weight="700" fill="#FBBF24">4 · TYPED SDKs &amp; ADVISORY LAYER</text>
+
+    <!-- Zero-Shell K8s & Obs SDKs -->
+    <rect x="14" y="42" width="298" height="136" rx="8" fill="#1A222B" stroke="#334155"/>
+    <text x="24" y="62" class="sans" font-size="13.5" font-weight="650" fill="#F5F1E8">Zero-Shell Typed SDK Registry</text>
+    <text x="24" y="81" class="mono" font-size="11" fill="#38BDF8">k8s.* (20 typed handlers, no bash)</text>
+    <text x="24" y="99" class="sans" font-size="11.5" fill="#CBD5E1">• Server-side dry-run + replace_resource</text>
+    <text x="24" y="116" class="sans" font-size="11.5" fill="#CBD5E1">• managedFields strip + redacted Secrets</text>
+    <text x="24" y="135" class="mono" font-size="11" fill="#38BDF8">obs.* (Prometheus, Jaeger, Loki proxy)</text>
+    <text x="24" y="153" class="mono" font-size="11" fill="#38BDF8">rca.* / aws.* (strict Pydantic schemas)</text>
+
+    <!-- Post-Action Verification & Auto-Rollback -->
+    <rect x="14" y="192" width="298" height="86" rx="8" fill="#2A1417" stroke="#F87171" stroke-width="1.6"/>
+    <text x="24" y="212" class="mono" font-size="10.5" font-weight="700" fill="#F87171">POST-MUTATION HEALTH &amp; ROLLBACK</text>
+    <text x="24" y="232" class="sans" font-size="12" fill="#F5F1E8">If error_rate &gt; max(base, 0.05) × 1.2:</text>
+    <text x="24" y="250" class="mono" font-size="11" fill="#FCA5A5">auto-sign → k8s_restore_snapshot</text>
+    <text x="24" y="267" class="sans" font-size="11.5" fill="#CBD5E1">Refreshes live resourceVersion cleanly</text>
+
+    <!-- Layer 2: Strictly Read-Only Bi-Temporal Topology Advisory -->
+    <rect x="14" y="292" width="298" height="124" rx="8" fill="#132330" stroke="#38BDF8" stroke-width="1.8" stroke-dasharray="6 3"/>
+    <text x="24" y="312" class="mono" font-size="10.5" font-weight="700" fill="#38BDF8">LAYER 2 · READ-ONLY BI-TEMPORAL TOPOLOGY</text>
+    <text x="24" y="331" class="sans" font-size="12.5" font-weight="650" fill="#F5F1E8">TemporalTopologyAdvisoryAdapter</text>
+    <text x="24" y="350" class="mono" font-size="10.5" fill="#D4F338">topo.service_blast_radius (as_of)</text>
+    <text x="24" y="366" class="mono" font-size="10.5" fill="#D4F338">topo.recent_changes (window_hours)</text>
+    <text x="24" y="382" class="mono" font-size="10.5" fill="#D4F338">topo.past_incidents (2-hop deps)</text>
+    <text x="24" y="402" class="sans" font-size="11" fill="#94A3B8">Strictly read_only=True · Never mutates Layer 1</text>
+  </g>
+
+  <!-- BOTTOM BAND: OFFLINE GOVERNANCE & SELF-EVOLUTION -->
+  <g transform="translate(40, 586)">
+    <rect width="1160" height="156" rx="10" fill="#10161C" stroke="#A78BFA" stroke-opacity="0.55" stroke-width="1.4"/>
+    <text x="18" y="26" class="mono" font-size="10.5" font-weight="700" fill="#C4B5FD">5 · OFFLINE SELF-EVOLUTION, REGRESSION SANDBOX &amp; HUMAN GOVERNANCE (NEVER LIVE-SELF-MODIFYING)</text>
+
+    <rect x="18" y="44" width="256" height="92" rx="8" fill="#161D26" stroke="#334155"/>
+    <text x="30" y="65" class="sans" font-size="13" font-weight="650" fill="#F5F1E8">Immutable Trajectory Log</text>
+    <text x="30" y="84" class="mono" font-size="10.5" fill="#94A3B8">opspg_trajectories (Postgres)</text>
+    <text x="30" y="103" class="sans" font-size="11.5" fill="#CBD5E1">Records every AST match, LLM</text>
+    <text x="30" y="119" class="sans" font-size="11.5" fill="#CBD5E1">pick, DENY, and auto-rollback</text>
+
+    <rect x="308" y="44" width="268" height="92" rx="8" fill="#1A172B" stroke="#A78BFA"/>
+    <text x="320" y="65" class="sans" font-size="13" font-weight="650" fill="#F5F1E8">Tier-1 Replay Sandbox</text>
+    <text x="320" y="84" class="mono" font-size="10.5" fill="#C4B5FD">OfflineRefiner + Regression Corpus</text>
+    <text x="320" y="103" class="sans" font-size="11.5" fill="#CBD5E1">Replays candidate edge changes</text>
+    <text x="320" y="119" class="sans" font-size="11.5" fill="#CBD5E1">against normal-load &amp; fault cases</text>
+
+    <rect x="610" y="44" width="246" height="92" rx="8" fill="#2A1417" stroke="#F87171"/>
+    <text x="622" y="65" class="sans" font-size="13" font-weight="650" fill="#F5F1E8">Rejection Memory (H_rejected)</text>
+    <text x="622" y="84" class="mono" font-size="10.5" fill="#FCA5A5">opspg_rejections (SHA-256 sig)</text>
+    <text x="622" y="103" class="sans" font-size="11.5" fill="#CBD5E1">Failed proposals stored forever;</text>
+    <text x="622" y="119" class="sans" font-size="11.5" fill="#CBD5E1">duplicates short-circuit (0 runs)</text>
+
+    <rect x="890" y="44" width="252" height="92" rx="8" fill="#192412" stroke="#D4F338"/>
+    <text x="902" y="65" class="sans" font-size="13" font-weight="650" fill="#F5F1E8">Human SRE Approval Gate</text>
+    <text x="902" y="84" class="mono" font-size="10.5" fill="#D4F338">POST /evolution/approve/{id}</text>
+    <text x="902" y="103" class="sans" font-size="11.5" fill="#CBD5E1">PENDING_APPROVAL invisible</text>
+    <text x="902" y="119" class="sans" font-size="11.5" fill="#CBD5E1">until human promotes → ACTIVE</text>
+
+    <!-- Offline arrows -->
+    <path d="M 274 90 L 308 90" stroke="#A78BFA" stroke-width="2" marker-end="url(#sArrP)"/>
+    <path d="M 576 90 L 610 90" stroke="#F87171" stroke-width="2" marker-end="url(#sArrR)"/>
+    <path d="M 576 62 C 660 28, 820 28, 890 62" fill="none" stroke="#D4F338" stroke-width="2" marker-end="url(#sArrG)"/>
+  </g>
+
+  <!-- Main Cross-Column Connectors -->
+  <path d="M 276 218 L 310 218" stroke="#38BDF8" stroke-width="2.4" marker-end="url(#sArrB)"/>
+  <path d="M 276 498 C 292 498, 294 218, 310 218" fill="none" stroke="#A78BFA" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#sArrP)"/>
+  <path d="M 840 245 L 874 245" stroke="#F59E0B" stroke-width="2.4" marker-end="url(#sArrA)"/>
+  <path d="M 874 475 L 840 475" stroke="#38BDF8" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#sArrB)"/>
+  <path d="M 575 558 L 575 586" stroke="#A78BFA" stroke-width="2.2" marker-end="url(#sArrP)"/>
+
+  <!-- Footer -->
+  <text x="40" y="768" class="mono" font-size="11" fill="#64748B">polya20/opspg v0.7.0 · Verified by 39 offline pytest cases (TC-01..TC-41) · RCAEval 86.5% AC@1 (0 LLM) · AgentDojo 0.5% ASR</text>
+</svg>

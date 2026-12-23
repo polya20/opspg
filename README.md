@@ -1,7 +1,7 @@
 # OpsPG the procedural graph for SRE — Stop Giving LLMs a Bash Shell in Production
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Tests: 37/37 Passing](https://img.shields.io/badge/tests-37%2F37%20passing%20(TC--01..TC--39)-brightgreen.svg)](#verification-suite)
+[![Tests: 39/39 Passing](https://img.shields.io/badge/tests-39%2F39%20passing%20(TC--01..TC--41)-brightgreen.svg)](#verification-suite)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Architecture Article](https://img.shields.io/badge/Abundance%20AI-Architecture%20Deep%20Dive-D4F338.svg)](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/)
 [![Interactive Explorer](https://img.shields.io/badge/Interactive-Procedural%20Graphs-38BDF8.svg)](https://www.abundanceai.com/opspg-graphs/)
@@ -47,6 +47,10 @@ Alert Storm (15 alerts)
 | **Blast Radius** | Generates free-form `kubectl` / `aws` shell strings | **Zero shell.** Typed Python SDK adapters + namespace/tag allowlists + HMAC auth |
 | **Bad Remediation** | Fires a mutation and walks away | **Post-action health probe** + automatic paired **rollback node** + circuit breaker |
 | **Self-Modification Drift** | Rewrites its own runbooks live | **Tier 1 Replay Sandbox** + permanent **Rejection History** (`H_rejected`) + **Human Approval Gate** |
+
+![OpsPG v0.7.0 Complete Two-Layer System Architecture](docs/diagrams/complete_system_architecture.svg)
+
+![OpsPG End-to-End Incident & Safety Sequence Diagram](docs/diagrams/incident_sequence_diagram.svg)
 
 ---
 
@@ -175,6 +179,9 @@ Every architectural claim in this repo is backed by a deterministic, offline tes
 - **Suite H — RCAEval & AgentDojo Procedural Benchmarks (`tests/test_benchmarks_rcaeval_agentdojo.py`)**
   - `TC-38`: RCAEval procedural diagnostic graph (`baselines/rcaeval_rca_graph.yaml`) counter-rate differentiation, resource/network/multi-source AST branching, and 0-LLM root-cause localization
   - `TC-39`: AgentDojo intent-compiled HMAC procedural graph, prompt-injection block quarantine, tainted argument blocking, and per-tool cardinality circuit breaker
+- **Suite I — Enterprise Storage & Bi-Temporal Advisory (`tests/test_postgres_and_topology.py`)**
+  - `TC-40`: `PostgresGraphStore` (`JSONB` + ACID + compiled `NetworkX` mirror) multi-replica reload, `STALE` eviction, `H_rejected` persistence, proposal upsert, and 0-LLM runtime traversal
+  - `TC-41`: `TemporalTopologyAdvisoryAdapter` bi-temporal `[valid_from, valid_to)` point-in-time blast radius, recent CI/CD changes, past incidents, and strict `read_only=True` isolation from Layer 1
 
 ### SREGym Benchmark Mode (v0.5.1)
 
@@ -209,7 +216,8 @@ GEMINI_API_KEY=... opspg-sregym \
 For a detailed architectural review of why OpsPG pairs a 2-hop procedural graph with zero-shell typed SDKs and human-gated replay evolution, see [OpsPG: Stop Giving SRE AI Agents a Bash Shell in Production](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/) on [Abundance AI](https://www.abundanceai.com/insights/).
 
 - `src/opspg/models/` — Pydantic v2 schemas for nodes, edges, incidents, trajectories, and mutations
-- `src/opspg/store/` — `GraphStore` abstraction (`sqlite_store.py` for persistent local/MVP, `neo4j_store.py` stub for scale)
+- `src/opspg/store/` — `GraphStore` abstraction (`sqlite_store.py` for embedded/local, `postgres_store.py` for HA PostgreSQL JSONB + compiled NetworkX mirror, `neo4j_store.py` stub)
+- `src/opspg/execution/adapters/topology_advisory.py` — Strictly `read_only=True` bi-temporal topology & incident history advisory adapter (`topo.service_blast_radius`, `topo.recent_changes`, `topo.past_incidents`)
 - `src/opspg/engine/` — Alert correlator, safe AST expression evaluator, 2-hop token trimmer, hybrid runtime, CI/CD drift handler
 - `src/opspg/execution/` — `PolicyEngine` (allowlists, HMAC auth, idempotency) + typed SDK adapter registry (`k8s.py`, `aws.py`)
 - `src/opspg/evolution/` — Offline refiner, Tier 1 deterministic replay sandbox, human approval gate
