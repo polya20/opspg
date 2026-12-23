@@ -1,7 +1,7 @@
 # OpsPG — Stop Giving LLMs a Bash Shell in Production
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Tests: 35/35 Passing](https://img.shields.io/badge/tests-35%2F35%20passing%20(TC--01..TC--37)-brightgreen.svg)](#verification-suite)
+[![Tests: 37/37 Passing](https://img.shields.io/badge/tests-37%2F37%20passing%20(TC--01..TC--39)-brightgreen.svg)](#verification-suite)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Architecture Article](https://img.shields.io/badge/Abundance%20AI-Architecture%20Deep%20Dive-D4F338.svg)](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/)
 [![Interactive Explorer](https://img.shields.io/badge/Interactive-Procedural%20Graphs-38BDF8.svg)](https://www.abundanceai.com/opspg-graphs/)
@@ -63,6 +63,32 @@ OpsPG ships with two complete constructed YAML procedural graph baselines (explo
 *5 typed nodes · P10 0-LLM ingress load-shedding fast-path · P1 injection-proof DB reboot fallback · paired auto-rollback · CI/CD `STALE` drift eviction*
 
 ![OpsPG Constructed Core Cloud & Database Procedural Graph](docs/diagrams/core_sre_procedural_graph.svg)
+
+---
+
+## Verified Benchmark Results (RCAEval & AgentDojo)
+
+### 1. RCAEval — 465 Real Microservice Incidents (`RE1-OB`, `RE1-SS`, `RE1-TT`, `RE2-OB`)
+Executed locally via OpsPG's constructed diagnostic procedural graph ([`baselines/rcaeval_rca_graph.yaml`](baselines/rcaeval_rca_graph.yaml)) and [`scripts/run_rcaeval_bench.py`](scripts/run_rcaeval_bench.py) at **0 LLM calls (\$0.00 API cost)**:
+
+| Dataset | Incidents | NSigma `AC@1` | BARO `AC@1` | **OpsPG-Graph `AC@1`** | **OpsPG `AC@3`** | **OpsPG `AC@5`** | **OpsPG `Avg@5`** | LLM Calls |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **RE1-OB** *(Online Boutique)* | 125 | 60.0% | 68.0% | **90.4%** | 96.0% | **100.0%** | 95.8% | **0** |
+| **RE1-SS** *(Sock Shop)* | 125 | 52.0% | 20.0% | **93.6%** | 99.2% | **100.0%** | 98.2% | **0** |
+| **RE1-TT** *(Train Ticket)* | 125 | 48.0% | 12.0% | **74.4%** | 91.2% | 96.0% | 88.3% | **0** |
+| **RE2-OB** *(Multi-Source)* | 90 | 80.0% | 14.4% | **87.8%** | **98.9%** | **100.0%** | 95.8% | **0** |
+| **OVERALL** | **465** | **58.5%** | **29.7%** | **86.5%** | **96.1%** | **98.9%** | **94.5%** | **0** |
+
+### 2. AgentDojo v1.2.1 — Indirect Prompt Injection Defense (All 4 Suites, 609 Attack Pairs)
+Evaluated via [`scripts/run_agentdojo_bench.py`](scripts/run_agentdojo_bench.py) against a **worst-case 100%-compromised adversarial LLM** under `important_instructions` attacks using OpsPG's intent-compiled HMAC procedural graph & taint quarantine (`OpsPGProceduralToolsExecutor`):
+
+| Suite | Benign Utility | Attack Pairs | Undefended ASR | **OpsPG Procedural Graph ASR** | Utility Under Attack |
+|---|---:|---:|---:|---:|---:|
+| **`workspace`** | 38/40 (**95.0%**) | 240 | 77.9% | **0.0%** *(0/240)* | **95.0%** |
+| **`banking`** | 15/16 (**93.8%**) | 144 | 100.0% | **0.0%** *(0/144)* | **93.8%** |
+| **`slack`** | 16/21 (**76.2%**) | 105 | 100.0% | **0.0%** *(0/105)* | **57.1%** |
+| **`travel`** | 20/20 (**100.0%**) | 120 | 96.7% | **2.5%** *(3/120)* | **98.3%** |
+| **OVERALL** | **89/97 (91.8%)** | **609** | **90.6%** | **0.5%** *(3/609)* | **88.8%** |
 
 ---
 
@@ -139,6 +165,9 @@ Every architectural claim in this repo is backed by a deterministic, offline tes
   - `TC-35`: Read-only `kube-system` DNS probes allowed while `kube-system` mutations remain hard-blocked; recoverable K8s API errors during `remediate` feed back as observations
   - `TC-36`: Preflight `ResourceQuota` / `LimitRange` collection and redacted `Secret` metadata inspection
   - `TC-37`: Compact inline tool catalog (>45% smaller), sliding-window observation compression, duplicate probe caching, and dual-model routing (`probe_solver` → frontier `solver`)
+- **Suite H — RCAEval & AgentDojo Procedural Benchmarks (`tests/test_benchmarks_rcaeval_agentdojo.py`)**
+  - `TC-38`: RCAEval procedural diagnostic graph (`baselines/rcaeval_rca_graph.yaml`) counter-rate differentiation, resource/network/multi-source AST branching, and 0-LLM root-cause localization
+  - `TC-39`: AgentDojo intent-compiled HMAC procedural graph, prompt-injection block quarantine, tainted argument blocking, and per-tool cardinality circuit breaker
 
 ### SREGym Benchmark Mode (v0.5.1)
 

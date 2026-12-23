@@ -1,0 +1,75 @@
+nodes:
+  - id: rca_triage_entry
+    name: Microservice Telemetry Anomaly Profiler
+    action_type: DIAGNOSTIC
+    status: ACTIVE
+    sdk_handler: rca.profile_telemetry
+    input_schema_ref: ProfileTelemetryInput
+    blast_radius: READ_ONLY
+    requires_signed_auth: false
+    service_dependencies: [observability-store]
+    idempotency_key_fields: [case_id]
+
+  - id: rca_fuse_multisource
+    name: Multi-Source Metrics, Traces & Logs Causal Fusion
+    action_type: DIAGNOSTIC
+    status: ACTIVE
+    sdk_handler: rca.fuse_multisource
+    input_schema_ref: RankRootCauseInput
+    blast_radius: READ_ONLY
+    requires_signed_auth: false
+    service_dependencies: [prometheus, jaeger, loki]
+    idempotency_key_fields: [case_id]
+
+  - id: rca_rank_resource_origin
+    name: Resource Saturation Origin Localizer
+    action_type: DIAGNOSTIC
+    status: ACTIVE
+    sdk_handler: rca.rank_resource_origin
+    input_schema_ref: RankRootCauseInput
+    blast_radius: READ_ONLY
+    requires_signed_auth: false
+    service_dependencies: [prometheus]
+    idempotency_key_fields: [case_id]
+
+  - id: rca_rank_network_cascade
+    name: Network & Latency Cascade Onset Localizer
+    action_type: DIAGNOSTIC
+    status: ACTIVE
+    sdk_handler: rca.rank_network_cascade
+    input_schema_ref: RankRootCauseInput
+    blast_radius: READ_ONLY
+    requires_signed_auth: false
+    service_dependencies: [prometheus]
+    idempotency_key_fields: [case_id]
+
+edges:
+  - source_node_id: rca_triage_entry
+    target_node_id: rca_fuse_multisource
+    relationship: multisource_fusion_branch
+    priority: 10
+    attributes:
+      condition_expr: "telemetry.has_multisource_telemetry == True"
+      semantic_condition: null
+      guidance: "Fuse scale-invariant metric anomalies with trace latency/error spikes and log template bursts."
+      pitfalls: "Never rely on raw cumulative counters without rate differentiation."
+
+  - source_node_id: rca_triage_entry
+    target_node_id: rca_rank_resource_origin
+    relationship: resource_saturation_branch
+    priority: 9
+    attributes:
+      condition_expr: "telemetry.has_strong_resource_saturation == True and telemetry.has_multisource_telemetry == False"
+      semantic_condition: null
+      guidance: "Rank direct sustained CPU/Memory/Disk/Socket saturation with earliest onset ahead of propagated latency."
+      pitfalls: "Avoid single-sample spike noise and IQR==0 unit distortion."
+
+  - source_node_id: rca_triage_entry
+    target_node_id: rca_rank_network_cascade
+    relationship: network_latency_cascade_branch
+    priority: 8
+    attributes:
+      condition_expr: "telemetry.has_strong_resource_saturation == False and telemetry.has_multisource_telemetry == False"
+      semantic_condition: null
+      guidance: "Localize delay/packet-loss faults via earliest anomaly onset, sustained latency/error/drop amplification, and multi-signal consensus."
+      pitfalls: "Downstream callers aggregate latency; prefer earliest-onset backend origins."
