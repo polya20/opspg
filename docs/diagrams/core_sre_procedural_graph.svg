@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-labelledby="coreTitle coreDesc">
+  <title id="coreTitle">OpsPG Core Cloud &amp; Database Procedural Graph (baselines/core_sre_graph.yaml)</title>
+  <desc id="coreDesc">Constructed Core SRE Procedural Graph showing all 5 nodes and 2 edges: P10 0-LLM ingress throttling fast-path, P1 injection-proof database reboot fallback with semantic condition and AST re-verification, paired automatic rollback, and CI/CD structural drift eviction of legacy-redis-pool.</desc>
+  <defs>
+    <marker id="cArrG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D4F338"/>
+    </marker>
+    <marker id="cArrB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="cArrR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#F87171"/>
+    </marker>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .sans { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="660" fill="#090D10"/>
+  <rect x="16" y="16" width="1168" height="628" rx="12" fill="#0D1114" stroke="#1E293B" stroke-width="1.3"/>
+
+  <!-- Header -->
+  <text x="44" y="48" class="mono" font-size="11.5" fill="#D4F338" letter-spacing="2">CONSTRUCTED PROCEDURAL GRAPH · BASELINES/CORE_SRE_GRAPH.YAML</text>
+  <text x="44" y="78" class="sans" font-size="24" font-weight="650" fill="#F5F1E8">Core Cloud &amp; Database Graph (5 Nodes · Prompt-Injection Defense · Drift Eviction)</text>
+  <text x="44" y="100" class="sans" font-size="13" fill="#9CA3AF">Separates safe 0-LLM load-shedding from high-blast DB recovery (re-verified by AST against prompt injection) and evicts retired services via CI/CD webhooks.</text>
+
+  <!-- EDGES -->
+  <!-- P10: Detect DB Spike -> Throttle Ingress -->
+  <path d="M 380 232 C 295 282, 225 286, 200 348" fill="none" stroke="#D4F338" stroke-width="2.6" marker-end="url(#cArrG)"/>
+  <rect x="92" y="272" width="286" height="40" rx="8" fill="#0D1114" stroke="#D4F338" stroke-opacity="0.75"/>
+  <text x="235" y="289" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#D4F338">P10 · safe_mitigation_sequence (0 LLM)</text>
+  <text x="235" y="304" text-anchor="middle" class="mono" font-size="10.5" fill="#CBD5E1">telemetry.db_cpu &gt; 90 &amp;&amp; ingress_rps &gt; 5000</text>
+
+  <!-- P1: Detect DB Spike -> Hard Restart DB -->
+  <path d="M 520 232 C 600 282, 650 286, 668 348" fill="none" stroke="#38BDF8" stroke-width="2.6" stroke-dasharray="6 3" marker-end="url(#cArrB)"/>
+  <rect x="486" y="272" width="332" height="40" rx="8" fill="#0D1114" stroke="#38BDF8" stroke-opacity="0.75"/>
+  <text x="652" y="289" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#38BDF8">P1 · dangerous_fallback (Scoped LLM + AST Re-Verify)</text>
+  <text x="652" y="304" text-anchor="middle" class="mono" font-size="10.5" fill="#CBD5E1">telemetry.db_cpu &gt; 99 &amp;&amp; tcp_ping_ok == False</text>
+
+  <!-- Paired Auto-Rollback edges -->
+  <path d="M 200 442 C 200 510, 290 526, 330 538" fill="none" stroke="#F87171" stroke-width="2.2" stroke-dasharray="5 4" marker-end="url(#cArrR)"/>
+  <path d="M 668 442 C 668 510, 588 526, 550 538" fill="none" stroke="#F87171" stroke-width="2.2" stroke-dasharray="5 4" marker-end="url(#cArrR)"/>
+  <rect x="334" y="476" width="214" height="26" rx="13" fill="#1C1013" stroke="#F87171" stroke-opacity="0.75"/>
+  <text x="441" y="493" text-anchor="middle" class="mono" font-size="10.5" fill="#FCA5A5">post_err &gt; 1.2× baseline → Auto-Rollback</text>
+
+  <!-- NODES -->
+  <!-- 1. proc_detect_db_spike -->
+  <g transform="translate(300, 142)">
+    <rect width="300" height="90" rx="10" fill="#132330" stroke="#38BDF8" stroke-width="2"/>
+    <text x="16" y="23" class="mono" font-size="10.5" font-weight="700" fill="#38BDF8">ENTRY · DIAGNOSTIC · READ_ONLY</text>
+    <text x="16" y="46" class="sans" font-size="15" font-weight="650" fill="#F5F1E8">proc_detect_db_spike</text>
+    <text x="16" y="66" class="mono" font-size="11.5" fill="#CBD5E1">aws.check_rds_cpu · CheckRdsCpuInput</text>
+    <text x="16" y="81" class="mono" font-size="10" fill="#94A3B8">dep: [orders-db] · idem: [db_instance_id]</text>
+  </g>
+
+  <!-- 2. proc_throttle_ingress -->
+  <g transform="translate(56, 348)">
+    <rect width="298" height="94" rx="10" fill="#251F10" stroke="#F59E0B" stroke-width="2"/>
+    <text x="16" y="23" class="mono" font-size="10.5" font-weight="700" fill="#FBBF24">MUTATION · HMAC · LOW BLAST</text>
+    <text x="16" y="46" class="sans" font-size="15" font-weight="650" fill="#F5F1E8">proc_throttle_ingress</text>
+    <text x="16" y="66" class="mono" font-size="11.5" fill="#CBD5E1">k8s.patch_rate_limit · PatchRateLimitInput</text>
+    <text x="16" y="82" class="mono" font-size="10" fill="#94A3B8">dep: [api-gateway, orders-db] · no kube-system</text>
+  </g>
+
+  <!-- 3. proc_restart_db -->
+  <g transform="translate(504, 348)">
+    <rect width="328" height="94" rx="10" fill="#2A1417" stroke="#F87171" stroke-width="2"/>
+    <text x="16" y="23" class="mono" font-size="10.5" font-weight="700" fill="#F87171">MUTATION · HMAC · HIGH BLAST RADIUS</text>
+    <text x="16" y="46" class="sans" font-size="15" font-weight="650" fill="#F5F1E8">proc_restart_db</text>
+    <text x="16" y="66" class="mono" font-size="11.5" fill="#CBD5E1">aws.ec2_reboot · Ec2RebootInput</text>
+    <text x="16" y="82" class="mono" font-size="10" fill="#FCA5A5">Blocked by PolicyEngine on prod-billing-db &amp; injections</text>
+  </g>
+
+  <!-- 4. proc_unthrottle_ingress -->
+  <g transform="translate(286, 524)">
+    <rect width="308" height="84" rx="10" fill="#2A1417" stroke="#F87171" stroke-width="2"/>
+    <text x="16" y="22" class="mono" font-size="10.5" font-weight="700" fill="#F87171">ROLLBACK · AUTO-SIGNED HMAC</text>
+    <text x="16" y="45" class="sans" font-size="15" font-weight="650" fill="#F5F1E8">proc_unthrottle_ingress</text>
+    <text x="16" y="65" class="mono" font-size="11.5" fill="#CBD5E1">k8s.rollback_rate_limit · api-gateway</text>
+  </g>
+
+  <!-- 5. CI/CD Structural Drift Panel & proc_check_redis_pool -->
+  <g transform="translate(866, 142)">
+    <rect width="290" height="300" rx="12" fill="#141322" stroke="#A78BFA" stroke-width="1.8" stroke-dasharray="6 4"/>
+    <text x="18" y="28" class="mono" font-size="11" font-weight="700" fill="#C4B5FD">CI/CD STRUCTURAL DRIFT (TC-15)</text>
+
+    <rect x="18" y="46" width="254" height="90" rx="8" fill="#1E1B33" stroke="#A78BFA" stroke-width="1.6"/>
+    <text x="30" y="68" class="mono" font-size="10" font-weight="700" fill="#C4B5FD">DIAGNOSTIC · ACTIVE → STALE</text>
+    <text x="30" y="90" class="sans" font-size="14" font-weight="650" fill="#F5F1E8">proc_check_redis_pool</text>
+    <text x="30" y="109" class="mono" font-size="11" fill="#CBD5E1">k8s.get_pods · GetPodsInput</text>
+    <text x="30" y="125" class="mono" font-size="10" fill="#A78BFA">dep: [legacy-redis-pool]</text>
+
+    <rect x="18" y="156" width="254" height="124" rx="8" fill="#0D1114" stroke="#334155"/>
+    <text x="30" y="178" class="mono" font-size="10.5" font-weight="700" fill="#D4F338">POST /api/v1/webhooks/deploy</text>
+    <text x="30" y="198" class="sans" font-size="12" fill="#CBD5E1">When CI/CD retires</text>
+    <text x="30" y="216" class="mono" font-size="11.5" fill="#F5F1E8">legacy-redis-pool</text>
+    <text x="30" y="236" class="sans" font-size="12" fill="#CBD5E1">handle_deploy_drift marks this</text>
+    <text x="30" y="254" class="sans" font-size="12" fill="#CBD5E1">node STALE so 2-hop extraction</text>
+    <text x="30" y="271" class="sans" font-size="12" fill="#D4F338">evicts it instantaneously.</text>
+  </g>
+
+  <!-- Footer -->
+  <text x="44" y="628" class="mono" font-size="11" fill="#64748B">polya20/opspg · Verified offline by pytest security &amp; resilience suites TC-01..TC-16 · Zero-shell typed SDK execution</text>
+</svg>

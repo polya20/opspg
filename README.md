@@ -1,11 +1,12 @@
 # OpsPG — Stop Giving LLMs a Bash Shell in Production
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Tests: 30/30 Passing](https://img.shields.io/badge/tests-30%2F30%20passing-brightgreen.svg)](#verification-suite)
+[![Tests: 35/35 Passing](https://img.shields.io/badge/tests-35%2F35%20passing%20(TC--01..TC--37)-brightgreen.svg)](#verification-suite)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Architecture Article](https://img.shields.io/badge/Abundance%20AI-Architecture%20Deep%20Dive-D4F338.svg)](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/)
+[![Interactive Explorer](https://img.shields.io/badge/Interactive-Procedural%20Graphs-38BDF8.svg)](https://www.abundanceai.com/opspg-graphs/)
 
-> **Architecture Deep Dive:** Read the full engineering walkthrough on Abundance AI Insights — [OpsPG: Stop Giving SRE AI Agents a Bash Shell in Production](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/).
+> **Architecture Deep Dive & Interactive Explorer:** Read the full engineering walkthrough on Abundance AI Insights — [OpsPG: Stop Giving SRE AI Agents a Bash Shell in Production](https://www.abundanceai.com/insights/opspg-procedural-graph-sre-remediation/) — or click through the [Interactive Procedural Graph Explorer](https://www.abundanceai.com/opspg-graphs/) (also bundled offline at [`docs/procedural_graphs.html`](docs/procedural_graphs.html)).
 
 **OpsPG** is a procedural-graph SRE remediation engine built on one simple premise: **autonomous infrastructure agents shouldn't hallucinate `kubectl` commands inside a 100k-token context window.**
 
@@ -45,7 +46,23 @@ Alert Storm (15 alerts)
 | **Indirect Prompt Injection** | Concatenates raw stack traces into system prompt | Strict **JSON data envelope** + Pydantic output schema + Policy Gate |
 | **Blast Radius** | Generates free-form `kubectl` / `aws` shell strings | **Zero shell.** Typed Python SDK adapters + namespace/tag allowlists + HMAC auth |
 | **Bad Remediation** | Fires a mutation and walks away | **Post-action health probe** + automatic paired **rollback node** + circuit breaker |
-| **Self-Modification Drift** | Rewrites its own runbooks live | **Tier 1 Replay Sandbox** + permanent **Rejection History** ($\mathcal{H}_{	ext{rejected}}$) + **Human Approval Gate** |
+| **Self-Modification Drift** | Rewrites its own runbooks live | **Tier 1 Replay Sandbox** + permanent **Rejection History** (`H_rejected`) + **Human Approval Gate** |
+
+---
+
+## Constructed Procedural Graphs
+
+OpsPG ships with two complete constructed YAML procedural graph baselines (explore both interactively at [abundanceai.com/opspg-graphs](https://www.abundanceai.com/opspg-graphs/) or open [`docs/procedural_graphs.html`](docs/procedural_graphs.html) locally):
+
+### 1. Kubernetes SRE Procedural Graph (`baselines/k8s_sre_graph.yaml`)
+*8 typed nodes · 6 prioritized AST/semantic edges (P10–P5) · 3 paired `k8s_restore_snapshot` auto-rollbacks · Tier-1 dual-model exploration fallback*
+
+![OpsPG Constructed Kubernetes SRE Procedural Graph](docs/diagrams/k8s_sre_procedural_graph.svg)
+
+### 2. Core Cloud & Database Procedural Graph (`baselines/core_sre_graph.yaml`)
+*5 typed nodes · P10 0-LLM ingress load-shedding fast-path · P1 injection-proof DB reboot fallback · paired auto-rollback · CI/CD `STALE` drift eviction*
+
+![OpsPG Constructed Core Cloud & Database Procedural Graph](docs/diagrams/core_sre_procedural_graph.svg)
 
 ---
 
@@ -57,7 +74,7 @@ cd opspg
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-# Run all 16 acceptance & security tests (offline, <2s)
+# Run all 35 offline acceptance, security, K8s SDK, and FinOps tests (TC-01..TC-37, <1s)
 pytest -v
 ```
 
@@ -94,7 +111,7 @@ Every architectural claim in this repo is backed by a deterministic, offline tes
   - `TC-10`: Idempotency cache prevents duplicate execution on redelivery
   - `TC-11`: Circuit breaker halts execution after max 2 mutations per incident
 - **Suite D — Offline Evolution & Drift (`tests/test_evolution_drift.py`)**
-  - `TC-12`: Tier 1 replay sandbox catches regression and records signature in $\mathcal{H}_{	ext{rejected}}$
+  - `TC-12`: Tier 1 replay sandbox catches regression and records signature in `H_rejected`
   - `TC-13`: Rejection history short-circuits duplicate proposals (`sandbox_runs == 0`)
   - `TC-14`: Human approval gate keeps passing mutations invisible until explicitly approved
   - `TC-15`: CI/CD deploy webhook atomically evicts dependent nodes to `STALE`
@@ -115,8 +132,15 @@ Every architectural claim in this repo is backed by a deterministic, offline tes
   - `TC-27`: Anti-"unsafe-pass" `PolicyEngine` guardrails hard-block wildcard RBAC grants (`"*"`) and `privileged: true` escalation
   - `TC-28`: Coordinated 2-step remediation (`needs_followup=True`) within `max_mutations=2` circuit breaker
   - `TC-29` & `TC-30`: Multi-layer fault resolution with preflight digest and `SREGymConductorBridge` trajectory submission artifact export
+  - `TC-31`: Native SREGym Conductor driver loop enforcing strict read-only `diagnosis` (`allow_mutations=False`) before `mitigation`
+  - `TC-32`: `managedFields` stripping, `env_remove`, `ClusterRole` least-privilege patching, `clear_finalizers`, and `CronJob` native sidecar conversion
+  - `TC-33`: In-cluster Kubernetes API Service Proxy observability (`observe` namespace) and hard deadline guard
+  - `TC-34`: Full `replace_resource` Deployment list deduplication (`env`, `node_selector={}`, `remove_init_container`, `container_ports`), `CronJob` full replace, and `ResourceQuota` patch/restore
+  - `TC-35`: Read-only `kube-system` DNS probes allowed while `kube-system` mutations remain hard-blocked; recoverable K8s API errors during `remediate` feed back as observations
+  - `TC-36`: Preflight `ResourceQuota` / `LimitRange` collection and redacted `Secret` metadata inspection
+  - `TC-37`: Compact inline tool catalog (>45% smaller), sliding-window observation compression, duplicate probe caching, and dual-model routing (`probe_solver` → frontier `solver`)
 
-### SREGym Benchmark Mode (v0.3)
+### SREGym Benchmark Mode (v0.5.1)
 
 Run on an ephemeral 32 GB Ubuntu VM with one bootstrap script ([scripts/run_sregym_vm.sh](scripts/run_sregym_vm.sh)) or locally:
 

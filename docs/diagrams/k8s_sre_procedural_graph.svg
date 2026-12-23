@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" role="img" aria-labelledby="k8sTitle k8sDesc">
+  <title id="k8sTitle">OpsPG Constructed Kubernetes SRE Procedural Graph (baselines/k8s_sre_graph.yaml)</title>
+  <desc id="k8sDesc">Complete constructed Kubernetes SRE Procedural Graph showing all 8 typed nodes, 6 prioritized deterministic AST and semantic transition edges, 3 paired automatic snapshot rollback links, and the Tier 1 dual-model bounded exploration fallback.</desc>
+  <defs>
+    <marker id="kArrG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D4F338"/>
+    </marker>
+    <marker id="kArrB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="kArrR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#F87171"/>
+    </marker>
+    <marker id="kArrP" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#A78BFA"/>
+    </marker>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .sans { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="720" fill="#090D10"/>
+  <rect x="16" y="16" width="1168" height="688" rx="12" fill="#0D1114" stroke="#1E293B" stroke-width="1.3"/>
+
+  <!-- Header -->
+  <text x="44" y="48" class="mono" font-size="11.5" fill="#D4F338" letter-spacing="2">CONSTRUCTED PROCEDURAL GRAPH · BASELINES/K8S_SRE_GRAPH.YAML</text>
+  <text x="44" y="78" class="sans" font-size="24" font-weight="650" fill="#F5F1E8">Kubernetes SRE Procedural Graph (8 Typed Nodes · 6 Edges · Paired Rollback)</text>
+  <text x="44" y="100" class="sans" font-size="13" fill="#9CA3AF">Deterministic AST fast-paths resolve OOMKilled, ConfigMap drift, and multi-hop triage in 0 LLM calls; novel faults fall back to Tier-1 dual-model exploration.</text>
+
+  <!-- Legend Strip -->
+  <g transform="translate(44, 118)">
+    <rect x="0" y="0" width="1112" height="36" rx="8" fill="#10161C" stroke="#1E293B"/>
+    <rect x="16" y="11" width="14" height="14" rx="3" fill="#132330" stroke="#38BDF8" stroke-width="1.6"/>
+    <text x="38" y="22" class="sans" font-size="12" fill="#CBD5E1">Diagnostic (Read-Only)</text>
+
+    <rect x="198" y="11" width="14" height="14" rx="3" fill="#251F10" stroke="#F59E0B" stroke-width="1.6"/>
+    <text x="220" y="22" class="sans" font-size="12" fill="#CBD5E1">Mutation (HMAC + Dry-Run)</text>
+
+    <rect x="404" y="11" width="14" height="14" rx="3" fill="#2A1417" stroke="#F87171" stroke-width="1.6"/>
+    <text x="426" y="22" class="sans" font-size="12" fill="#CBD5E1">Paired Auto-Rollback</text>
+
+    <line x1="582" y1="18" x2="616" y2="18" stroke="#D4F338" stroke-width="2.2"/>
+    <text x="624" y="22" class="sans" font-size="12" fill="#CBD5E1">AST Fast-Path (0 LLM)</text>
+
+    <line x1="774" y1="18" x2="808" y2="18" stroke="#38BDF8" stroke-width="2.2" stroke-dasharray="6 3"/>
+    <text x="816" y="22" class="sans" font-size="12" fill="#CBD5E1">AST + Scoped LLM</text>
+
+    <line x1="948" y1="18" x2="982" y2="18" stroke="#A78BFA" stroke-width="2.2" stroke-dasharray="5 4"/>
+    <text x="990" y="22" class="sans" font-size="12" fill="#CBD5E1">Tier-1 Fallback</text>
+  </g>
+
+  <!-- EDGES -->
+  <!-- P10: Entry -> Patch Deployment -->
+  <path d="M 480 250 C 400 296, 195 276, 162 346" fill="none" stroke="#D4F338" stroke-width="2.4" marker-end="url(#kArrG)"/>
+  <rect x="132" y="276" width="232" height="36" rx="7" fill="#0D1114" stroke="#D4F338" stroke-opacity="0.7"/>
+  <text x="248" y="291" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#D4F338">P10 · oom_mitigation_fastpath (0 LLM)</text>
+  <text x="248" y="305" text-anchor="middle" class="mono" font-size="10" fill="#CBD5E1">oom_killed &amp;&amp; memory_limit_insufficient</text>
+
+  <!-- P9: Entry -> Patch ConfigMap -->
+  <path d="M 528 250 C 500 295, 460 300, 448 346" fill="none" stroke="#D4F338" stroke-width="2.4" marker-end="url(#kArrG)"/>
+  <rect x="378" y="276" width="184" height="36" rx="7" fill="#0D1114" stroke="#D4F338" stroke-opacity="0.7"/>
+  <text x="470" y="291" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#D4F338">P9 · config_drift (0 LLM)</text>
+  <text x="470" y="305" text-anchor="middle" class="mono" font-size="10" fill="#CBD5E1">config_mismatch &amp;&amp; !oom_killed</text>
+
+  <!-- P8: Entry -> Inspect Pod Logs -->
+  <path d="M 622 250 C 660 295, 710 300, 725 346" fill="none" stroke="#D4F338" stroke-width="2.4" marker-end="url(#kArrG)"/>
+  <rect x="606" y="276" width="184" height="36" rx="7" fill="#0D1114" stroke="#D4F338" stroke-opacity="0.7"/>
+  <text x="698" y="291" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#D4F338">P8 · crashloop (0 LLM)</text>
+  <text x="698" y="305" text-anchor="middle" class="mono" font-size="10" fill="#CBD5E1">crash_loop &amp;&amp; !oom_killed</text>
+
+  <!-- P7: Entry -> Jaeger Traces -->
+  <path d="M 672 250 C 780 296, 975 276, 1020 346" fill="none" stroke="#D4F338" stroke-width="2.4" marker-end="url(#kArrG)"/>
+  <rect x="822" y="276" width="212" height="36" rx="7" fill="#0D1114" stroke="#D4F338" stroke-opacity="0.7"/>
+  <text x="928" y="291" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#D4F338">P7 · latency_error (0 LLM)</text>
+  <text x="928" y="305" text-anchor="middle" class="mono" font-size="10" fill="#CBD5E1">error_rate &gt; 0.05 &amp;&amp; no fast fault</text>
+
+  <!-- No AST Match -> Tier 1 Exploration -->
+  <path d="M 716 210 L 870 210" fill="none" stroke="#A78BFA" stroke-width="2.2" stroke-dasharray="6 4" marker-end="url(#kArrP)"/>
+  <rect x="732" y="191" width="122" height="22" rx="11" fill="#0D1114" stroke="#A78BFA" stroke-opacity="0.75"/>
+  <text x="793" y="206" text-anchor="middle" class="mono" font-size="10.5" fill="#C4B5FD">No AST Match</text>
+
+  <!-- P6: Pod Logs -> Rollout Restart (AST + Semantic) -->
+  <path d="M 725 430 L 725 524" fill="none" stroke="#38BDF8" stroke-width="2.4" stroke-dasharray="6 3" marker-end="url(#kArrB)"/>
+  <rect x="598" y="458" width="254" height="36" rx="7" fill="#0D1114" stroke="#38BDF8" stroke-opacity="0.75"/>
+  <text x="725" y="473" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#38BDF8">P6 · transient_deadlock (AST + LLM)</text>
+  <text x="725" y="487" text-anchor="middle" class="mono" font-size="10" fill="#CBD5E1">transient_deadlock &amp;&amp; semantic check</text>
+
+  <!-- P5: Jaeger Traces -> K8s Events -->
+  <path d="M 1020 430 L 1020 524" fill="none" stroke="#D4F338" stroke-width="2.4" marker-end="url(#kArrG)"/>
+  <rect x="914" y="458" width="212" height="36" rx="7" fill="#0D1114" stroke="#D4F338" stroke-opacity="0.7"/>
+  <text x="1020" y="473" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#D4F338">P5 · correlate_events (0 LLM)</text>
+  <text x="1020" y="487" text-anchor="middle" class="mono" font-size="10" fill="#CBD5E1">telemetry.error_rate &gt; 0.05</text>
+
+  <!-- Paired Rollback Edges -> k8s_restore_snapshot -->
+  <path d="M 162 430 C 162 500, 215 522, 248 548" fill="none" stroke="#F87171" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#kArrR)"/>
+  <path d="M 448 430 C 448 498, 392 522, 368 548" fill="none" stroke="#F87171" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#kArrR)"/>
+  <path d="M 595 578 C 538 592, 495 592, 464 590" fill="none" stroke="#F87171" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#kArrR)"/>
+  <rect x="206" y="486" width="206" height="24" rx="12" fill="#1C1013" stroke="#F87171" stroke-opacity="0.7"/>
+  <text x="309" y="502" text-anchor="middle" class="mono" font-size="10.5" fill="#FCA5A5">post_err &gt; 1.2× baseline → Auto-Rollback</text>
+
+  <!-- NODES -->
+  <!-- 1. k8s_triage_entry -->
+  <g transform="translate(436, 170)">
+    <rect width="280" height="80" rx="10" fill="#132330" stroke="#38BDF8" stroke-width="2"/>
+    <text x="16" y="22" class="mono" font-size="10.5" font-weight="700" fill="#38BDF8">ENTRY · DIAGNOSTIC · READ_ONLY</text>
+    <text x="16" y="44" class="sans" font-size="14.5" font-weight="650" fill="#F5F1E8">k8s_triage_entry</text>
+    <text x="16" y="64" class="mono" font-size="11.5" fill="#94A3B8">k8s.list_resources · ListResourcesInput</text>
+  </g>
+
+  <!-- Runtime Fallback: Tier 1 Exploration -->
+  <g transform="translate(870, 170)">
+    <rect width="286" height="80" rx="10" fill="#1C152B" stroke="#A78BFA" stroke-width="2" stroke-dasharray="6 3"/>
+    <text x="16" y="22" class="mono" font-size="10.5" font-weight="700" fill="#C4B5FD">TIER 1 · DUAL-MODEL EXPLORATION</text>
+    <text x="16" y="44" class="sans" font-size="14.5" font-weight="650" fill="#F5F1E8">Bounded Exploration Loop</text>
+    <text x="16" y="64" class="mono" font-size="11.5" fill="#CBD5E1">probe_solver → frontier solver (25 tools)</text>
+  </g>
+
+  <!-- 2. k8s_patch_deployment_resources -->
+  <g transform="translate(44, 346)">
+    <rect width="246" height="84" rx="10" fill="#251F10" stroke="#F59E0B" stroke-width="2"/>
+    <text x="14" y="22" class="mono" font-size="10.5" font-weight="700" fill="#FBBF24">MUTATION · HMAC · LOW BLAST</text>
+    <text x="14" y="44" class="sans" font-size="13.5" font-weight="650" fill="#F5F1E8">k8s_patch_deployment_resources</text>
+    <text x="14" y="63" class="mono" font-size="11" fill="#CBD5E1">k8s.patch_deployment (dry-run)</text>
+    <text x="14" y="76" class="mono" font-size="10" fill="#94A3B8">rollback → k8s_restore_snapshot</text>
+  </g>
+
+  <!-- 3. k8s_patch_configmap -->
+  <g transform="translate(320, 346)">
+    <rect width="254" height="84" rx="10" fill="#251F10" stroke="#F59E0B" stroke-width="2"/>
+    <text x="14" y="22" class="mono" font-size="10.5" font-weight="700" fill="#FBBF24">MUTATION · HMAC · LOW BLAST</text>
+    <text x="14" y="44" class="sans" font-size="14" font-weight="650" fill="#F5F1E8">k8s_patch_configmap</text>
+    <text x="14" y="63" class="mono" font-size="11" fill="#CBD5E1">k8s.patch_configmap (dry-run)</text>
+    <text x="14" y="76" class="mono" font-size="10" fill="#94A3B8">rollback → k8s_restore_snapshot</text>
+  </g>
+
+  <!-- 4. k8s_inspect_pod_logs -->
+  <g transform="translate(604, 346)">
+    <rect width="246" height="84" rx="10" fill="#132330" stroke="#38BDF8" stroke-width="2"/>
+    <text x="14" y="22" class="mono" font-size="10.5" font-weight="700" fill="#38BDF8">DIAGNOSTIC · READ_ONLY</text>
+    <text x="14" y="44" class="sans" font-size="14" font-weight="650" fill="#F5F1E8">k8s_inspect_pod_logs</text>
+    <text x="14" y="63" class="mono" font-size="11" fill="#CBD5E1">k8s.get_pod_logs · GetPodLogsInput</text>
+    <text x="14" y="76" class="mono" font-size="10" fill="#94A3B8">idem: [namespace, pod_name]</text>
+  </g>
+
+  <!-- 5. obs_search_error_traces -->
+  <g transform="translate(884, 346)">
+    <rect width="272" height="84" rx="10" fill="#132330" stroke="#38BDF8" stroke-width="2"/>
+    <text x="14" y="22" class="mono" font-size="10.5" font-weight="700" fill="#38BDF8">DIAGNOSTIC · OBSERVABILITY</text>
+    <text x="14" y="44" class="sans" font-size="14" font-weight="650" fill="#F5F1E8">obs_search_error_traces</text>
+    <text x="14" y="63" class="mono" font-size="11" fill="#CBD5E1">obs.jaeger_traces · JaegerTracesInput</text>
+    <text x="14" y="76" class="mono" font-size="10" fill="#94A3B8">dep: [jaeger] · error spans only</text>
+  </g>
+
+  <!-- 6. k8s_restore_snapshot -->
+  <g transform="translate(154, 548)">
+    <rect width="310" height="84" rx="10" fill="#2A1417" stroke="#F87171" stroke-width="2"/>
+    <text x="16" y="22" class="mono" font-size="10.5" font-weight="700" fill="#F87171">ROLLBACK · AUTO-SIGNED HMAC</text>
+    <text x="16" y="44" class="sans" font-size="14.5" font-weight="650" fill="#F5F1E8">k8s_restore_snapshot</text>
+    <text x="16" y="63" class="mono" font-size="11.5" fill="#CBD5E1">k8s.restore_snapshot · replace_resource</text>
+    <text x="16" y="76" class="mono" font-size="10" fill="#FCA5A5">Restores pre-mutation manifest snapshot cleanly</text>
+  </g>
+
+  <!-- 7. k8s_rollout_restart -->
+  <g transform="translate(595, 524)">
+    <rect width="260" height="84" rx="10" fill="#251F10" stroke="#F59E0B" stroke-width="2"/>
+    <text x="14" y="22" class="mono" font-size="10.5" font-weight="700" fill="#FBBF24">MUTATION · HMAC · LOW BLAST</text>
+    <text x="14" y="44" class="sans" font-size="14" font-weight="650" fill="#F5F1E8">k8s_rollout_restart</text>
+    <text x="14" y="63" class="mono" font-size="11" fill="#CBD5E1">k8s.rollout_restart (dry-run)</text>
+    <text x="14" y="76" class="mono" font-size="10" fill="#94A3B8">rollback → k8s_restore_snapshot</text>
+  </g>
+
+  <!-- 8. k8s_inspect_events -->
+  <g transform="translate(884, 524)">
+    <rect width="272" height="84" rx="10" fill="#132330" stroke="#38BDF8" stroke-width="2"/>
+    <text x="14" y="22" class="mono" font-size="10.5" font-weight="700" fill="#38BDF8">DIAGNOSTIC · READ_ONLY</text>
+    <text x="14" y="44" class="sans" font-size="14" font-weight="650" fill="#F5F1E8">k8s_inspect_events</text>
+    <text x="14" y="63" class="mono" font-size="11" fill="#CBD5E1">k8s.get_events · GetEventsInput</text>
+    <text x="14" y="76" class="mono" font-size="10" fill="#94A3B8">Correlates trace errors with K8s events</text>
+  </g>
+
+  <!-- Footer -->
+  <text x="44" y="684" class="mono" font-size="11" fill="#64748B">polya20/opspg · abundanceai.com/insights/opspg-procedural-graph-sre-remediation · Zero-shell typed Kubernetes SDK + PolicyEngine</text>
+</svg>
