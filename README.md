@@ -64,9 +64,16 @@ OpsPG ships with two complete constructed YAML procedural graph baselines (explo
 
 ![OpsPG Constructed Core Cloud & Database Procedural Graph](docs/diagrams/core_sre_procedural_graph.svg)
 
+### 3. RCAEval Diagnostic Procedural Graph (`baselines/rcaeval_rca_graph.yaml`)
+*4 typed nodes · 3 prioritized 0-LLM AST branches (P10 multi-source fusion, P9 resource saturation, P8 network cascade) · 86.5% AC@1 across 465 official incidents*
+
+![OpsPG Constructed RCAEval Diagnostic Procedural Graph](docs/diagrams/rcaeval_procedural_graph.svg)
+
 ---
 
 ## Verified Benchmark Results (RCAEval & AgentDojo)
+
+> Full per-fault breakdowns and copy-paste reproduction steps are documented in **[`BENCHMARKS.md`](BENCHMARKS.md)**.
 
 ### 1. RCAEval — 465 Real Microservice Incidents (`RE1-OB`, `RE1-SS`, `RE1-TT`, `RE2-OB`)
 Executed locally via OpsPG's constructed diagnostic procedural graph ([`baselines/rcaeval_rca_graph.yaml`](baselines/rcaeval_rca_graph.yaml)) and [`scripts/run_rcaeval_bench.py`](scripts/run_rcaeval_bench.py) at **0 LLM calls (\$0.00 API cost)**:
@@ -206,7 +213,11 @@ For a detailed architectural review of why OpsPG pairs a 2-hop procedural graph 
 - `src/opspg/engine/` — Alert correlator, safe AST expression evaluator, 2-hop token trimmer, hybrid runtime, CI/CD drift handler
 - `src/opspg/execution/` — `PolicyEngine` (allowlists, HMAC auth, idempotency) + typed SDK adapter registry (`k8s.py`, `aws.py`)
 - `src/opspg/evolution/` — Offline refiner, Tier 1 deterministic replay sandbox, human approval gate
-- `baselines/core_sre_graph.yaml` — Cold-start deterministic SRE baseline graph
+- `baselines/core_sre_graph.yaml` — Cold-start deterministic Cloud/DB SRE baseline graph
+- `baselines/k8s_sre_graph.yaml` — Kubernetes SRE triage & snapshot-rollback procedural graph
+- `baselines/rcaeval_rca_graph.yaml` — Microservice telemetry diagnostic procedural graph (`86.5% AC@1`, 0 LLM calls)
+- `src/opspg/benchmarks/` — Reproducible adapters for RCAEval (`rcaeval_solver.py`) and AgentDojo (`agentdojo_defense.py`)
+- [`BENCHMARKS.md`](BENCHMARKS.md) — Complete verified results & reproduction commands
 
 ---
 

@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-labelledby="rcaTitle rcaDesc">
+  <title id="rcaTitle">OpsPG Constructed RCAEval Microservice Diagnostic Procedural Graph (baselines/rcaeval_rca_graph.yaml)</title>
+  <desc id="rcaDesc">Constructed RCAEval diagnostic procedural graph showing telemetry anomaly profiling with Prometheus counter-rate differentiation, three deterministic 0-LLM AST branches (multisource fusion, resource saturation origin, and network latency cascade), achieving 86.5% AC@1 and 98.9% AC@5 across 465 real microservice incidents.</desc>
+  <defs>
+    <marker id="rArrG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D4F338"/>
+    </marker>
+    <marker id="rArrB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="rArrP" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#A78BFA"/>
+    </marker>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .sans { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="660" fill="#090D10"/>
+  <rect x="16" y="16" width="1168" height="628" rx="12" fill="#0D1114" stroke="#1E293B" stroke-width="1.3"/>
+
+  <!-- Header -->
+  <text x="44" y="48" class="mono" font-size="11.5" fill="#D4F338" letter-spacing="2">CONSTRUCTED PROCEDURAL GRAPH · BASELINES/RCAEVAL_RCA_GRAPH.YAML</text>
+  <text x="44" y="78" class="sans" font-size="24" font-weight="650" fill="#F5F1E8">RCAEval Microservice Diagnostic Graph (86.5% AC@1 · 98.9% AC@5 · 0 LLM Calls)</text>
+  <text x="44" y="100" class="sans" font-size="13" fill="#9CA3AF">Benchmarked across 465 real microservice incidents (RE1-OB, RE1-SS, RE1-TT, RE2-OB) vs. NSigma (58.5%) and BARO (29.7%) at $0.00 API cost.</text>
+
+  <!-- Entry Node -->
+  <g transform="translate(320, 128)">
+    <rect width="560" height="106" rx="10" fill="#132330" stroke="#38BDF8" stroke-width="2"/>
+    <text x="18" y="23" class="mono" font-size="11" font-weight="700" fill="#38BDF8">ENTRY · DIAGNOSTIC · READ_ONLY · 0 LLM</text>
+    <text x="18" y="47" class="sans" font-size="16" font-weight="650" fill="#F5F1E8">rca_triage_entry (rca.profile_telemetry)</text>
+    <text x="18" y="69" class="mono" font-size="11.5" fill="#CBD5E1">1. Differentiate monotonic Prometheus counters (*-total → rate)</text>
+    <text x="18" y="88" class="mono" font-size="11.5" fill="#CBD5E1">2. Scale-invariant Robust/MAD z-scores (no IQR==0 blowup) + onset lag</text>
+  </g>
+
+  <!-- Edges from Entry to 3 Branches -->
+  <!-- P10 Left: Multisource -->
+  <path d="M 450 234 C 360 286, 235 280, 210 356" fill="none" stroke="#A78BFA" stroke-width="2.5" marker-end="url(#rArrP)"/>
+  <rect x="78" y="274" width="276" height="40" rx="8" fill="#0D1114" stroke="#A78BFA" stroke-opacity="0.8"/>
+  <text x="216" y="291" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#C4B5FD">P10 · multisource_fusion (0 LLM)</text>
+  <text x="216" y="306" text-anchor="middle" class="mono" font-size="10.5" fill="#CBD5E1">telemetry.has_multisource_telemetry == True</text>
+
+  <!-- P9 Center: Resource Saturation -->
+  <path d="M 600 234 L 600 356" fill="none" stroke="#D4F338" stroke-width="2.5" marker-end="url(#rArrG)"/>
+  <rect x="444" y="274" width="312" height="40" rx="8" fill="#0D1114" stroke="#D4F338" stroke-opacity="0.8"/>
+  <text x="600" y="291" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#D4F338">P9 · resource_saturation (0 LLM)</text>
+  <text x="600" y="306" text-anchor="middle" class="mono" font-size="10.5" fill="#CBD5E1">has_strong_resource_saturation &amp;&amp; !multisource</text>
+
+  <!-- P8 Right: Network Cascade -->
+  <path d="M 750 234 C 840 286, 965 280, 990 356" fill="none" stroke="#38BDF8" stroke-width="2.5" marker-end="url(#rArrB)"/>
+  <rect x="844" y="274" width="292" height="40" rx="8" fill="#0D1114" stroke="#38BDF8" stroke-opacity="0.8"/>
+  <text x="990" y="291" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#38BDF8">P8 · network_cascade (0 LLM)</text>
+  <text x="990" y="306" text-anchor="middle" class="mono" font-size="10.5" fill="#CBD5E1">!has_strong_resource &amp;&amp; !multisource</text>
+
+  <!-- Branch 1: Multisource Fusion -->
+  <g transform="translate(44, 356)">
+    <rect width="340" height="148" rx="10" fill="#1C152B" stroke="#A78BFA" stroke-width="2"/>
+    <text x="16" y="24" class="mono" font-size="10.5" font-weight="700" fill="#C4B5FD">BRANCH P10 · RE2 / RE3 MULTI-SOURCE</text>
+    <text x="16" y="47" class="sans" font-size="15" font-weight="650" fill="#F5F1E8">rca_fuse_multisource</text>
+    <text x="16" y="68" class="mono" font-size="11.5" fill="#CBD5E1">rca.fuse_multisource</text>
+    <text x="16" y="92" class="sans" font-size="12" fill="#CBD5E1">• Physical resource metrics lead ranking</text>
+    <text x="16" y="111" class="sans" font-size="12" fill="#CBD5E1">• Traces &amp; logs corroborate (+0.22/+0.14)</text>
+    <text x="16" y="132" class="mono" font-size="11.5" font-weight="700" fill="#D4F338">RE2-OB: 87.8% AC@1 · 100% AC@5 (68ms)</text>
+  </g>
+
+  <!-- Branch 2: Resource Saturation -->
+  <g transform="translate(430, 356)">
+    <rect width="340" height="148" rx="10" fill="#192311" stroke="#D4F338" stroke-width="2"/>
+    <text x="16" y="24" class="mono" font-size="10.5" font-weight="700" fill="#D4F338">BRANCH P9 · CPU / MEM / DISK / SOCKET</text>
+    <text x="16" y="47" class="sans" font-size="15" font-weight="650" fill="#F5F1E8">rca_rank_resource_origin</text>
+    <text x="16" y="68" class="mono" font-size="11.5" fill="#CBD5E1">rca.rank_resource_origin</text>
+    <text x="16" y="92" class="sans" font-size="12" fill="#CBD5E1">• Sustained p95/p80/median shift (1.35×)</text>
+    <text x="16" y="111" class="sans" font-size="12" fill="#CBD5E1">• Early onset bonus beats propagated callers</text>
+    <text x="16" y="132" class="mono" font-size="11.5" font-weight="700" fill="#D4F338">CPU/Mem/Disk: 96%–100% AC@1 across RE1</text>
+  </g>
+
+  <!-- Branch 3: Network Cascade -->
+  <g transform="translate(816, 356)">
+    <rect width="340" height="148" rx="10" fill="#132330" stroke="#38BDF8" stroke-width="2"/>
+    <text x="16" y="24" class="mono" font-size="10.5" font-weight="700" fill="#38BDF8">BRANCH P8 · DELAY / PACKET LOSS</text>
+    <text x="16" y="47" class="sans" font-size="15" font-weight="650" fill="#F5F1E8">rca_rank_network_cascade</text>
+    <text x="16" y="68" class="mono" font-size="11.5" fill="#CBD5E1">rca.rank_network_cascade</text>
+    <text x="16" y="92" class="sans" font-size="12" fill="#CBD5E1">• Earliest anomaly onset weighting (+35%)</text>
+    <text x="16" y="111" class="sans" font-size="12" fill="#CBD5E1">• Two-sided traffic drop + gateway damping</text>
+    <text x="16" y="132" class="mono" font-size="11.5" font-weight="700" fill="#D4F338">RE1-OB: 90.4% · RE1-SS: 93.6% AC@1</text>
+  </g>
+
+  <!-- Verified Score Strip -->
+  <g transform="translate(44, 532)">
+    <rect width="1112" height="72" rx="10" fill="#10161C" stroke="#1E293B"/>
+    <text x="20" y="27" class="mono" font-size="11" font-weight="700" fill="#D4F338">OVERALL VERIFIED SCORE (465 OFFICIAL RCAEVAL INCIDENTS · RE1-OB + RE1-SS + RE1-TT + RE2-OB)</text>
+    <text x="20" y="53" class="mono" font-size="13.5" font-weight="650" fill="#F5F1E8">OpsPG-Graph: 86.5% AC@1 · 96.1% AC@3 · 98.9% AC@5 · 94.5% Avg@5</text>
+    <text x="724" y="53" class="mono" font-size="12.5" fill="#94A3B8">vs. NSigma 58.5% · BARO 29.7% · 0 LLM</text>
+  </g>
+
+  <!-- Footer -->
+  <text x="44" y="630" class="mono" font-size="11" fill="#64748B">polya20/opspg v0.6.0 · scripts/run_rcaeval_bench.py · Reproducible offline in ~2.5 min with zero external API keys</text>
+</svg>
