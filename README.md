@@ -1,4 +1,4 @@
-# OpsPG — Stop Giving LLMs a Bash Shell in Production
+# OpsPG the procedural graph for SRE — Stop Giving LLMs a Bash Shell in Production
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Tests: 37/37 Passing](https://img.shields.io/badge/tests-37%2F37%20passing%20(TC--01..TC--39)-brightgreen.svg)](#verification-suite)
